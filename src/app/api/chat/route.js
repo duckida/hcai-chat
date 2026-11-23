@@ -8,7 +8,11 @@ import { buildInlineViewInstructions } from "@/lib/inline-views";
 import { getMessageText, sanitizeMessages } from "@/lib/messages";
 import { calcApiCost, getModelPricingMap } from "@/lib/model-pricing";
 import { isValidOpenRouterProviderSlug } from "@/lib/openrouter-provider";
-import { reasoningParamsFor } from "@/lib/thinking";
+import {
+  reasoningParamsFor,
+  resolveModelReasoning,
+  resolveThinkingLevel,
+} from "@/lib/thinking";
 
 const AGENT_MODE_PROMPT = `
 
@@ -256,7 +260,14 @@ export async function POST(req) {
       // providerOptions into wire fields: spread straight into the body. The
       // client sends a level, not a boolean — OpenRouter translates `effort`
       // into whichever control the selected provider actually takes.
-      ...reasoningParamsFor(thinkingLevel),
+      //
+      // Resolve again here for the router that cannot be switched off: a stale
+      // client, or a caller that sends no model capability with its level
+      // (title generation), would otherwise put `enabled: false` on a request
+      // the endpoint rejects.
+      ...reasoningParamsFor(
+        resolveThinkingLevel(thinkingLevel, resolveModelReasoning(model)),
+      ),
     };
 
     const client = new OpenAI({

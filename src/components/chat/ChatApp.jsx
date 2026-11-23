@@ -21,6 +21,7 @@ import {
 } from "@/lib/artifacts";
 import { getMessageText } from "@/lib/messages";
 import { getModelPricingMap, isModelFree } from "@/lib/model-pricing";
+import { resolveModelReasoning } from "@/lib/thinking";
 import { useConversations } from "@/stores/conversations";
 import { loadModels, useModels } from "@/stores/models";
 import { hydrateSettings, setSetting, useSettings } from "@/stores/settings";
@@ -44,8 +45,14 @@ export default function ChatApp({
   const toolsSupported = useModels(
     (s) => s.toolsSupported[settings.selectedModel] ?? true,
   );
-  const modelReasoning = useModels(
-    (s) => s.reasoningByModel[settings.selectedModel],
+  const modelReasoning = useModels((s) =>
+    // Catalog entry first, but the free router's mandatory reasoning is known
+    // without the catalog: resolving here keeps the request right even when
+    // the catalog has not loaded.
+    resolveModelReasoning(
+      settings.selectedModel,
+      s.reasoningByModel[settings.selectedModel],
+    ),
   );
 
   const stream = useChatTurn({

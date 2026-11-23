@@ -5,8 +5,10 @@ import {
   isThinkingLevel,
   isThinkingOn,
   reasoningParamsFor,
+  resolveModelReasoning,
   resolveThinkingLevel,
   THINKING_EFFORTS,
+  THINKING_ON,
   thinkingLevelLabel,
   thinkingOptionsFor,
 } from "../thinking";
@@ -49,6 +51,45 @@ describe("thinking controls", () => {
     expect(thinkingLevelLabel("galaxy-brain")).toBe(
       thinkingLevelLabel(DEFAULT_THINKING_LEVEL),
     );
+  });
+});
+
+describe("resolveModelReasoning", () => {
+  it("keeps a catalog entry, including the fact that a model cannot reason", () => {
+    const entry = { mandatory: false, default_enabled: true };
+    expect(resolveModelReasoning("openai/gpt-4o", entry)).toBe(entry);
+    expect(resolveModelReasoning("openai/gpt-4o", null)).toBeNull();
+  });
+
+  it("states the free router's mandatory reasoning where the catalog says nothing", () => {
+    // The catalog omits `reasoning` for routers, but openrouter/free answers
+    // `enabled: false` with a 400: "Reasoning is mandatory for this endpoint
+    // and cannot be disabled."
+    expect(resolveModelReasoning("openrouter/free", null)).toEqual({
+      mandatory: true,
+    });
+    expect(resolveModelReasoning("openrouter/free", undefined)).toEqual({
+      mandatory: true,
+    });
+  });
+
+  it("turns a stored off level on for the free router", () => {
+    const reasoning = resolveModelReasoning("openrouter/free", null);
+    expect(resolveThinkingLevel("off", reasoning)).toBe(THINKING_ON);
+    expect(reasoningParamsFor(resolveThinkingLevel("off", reasoning))).toEqual({
+      include_reasoning: true,
+      reasoning: { enabled: true, exclude: false },
+    });
+  });
+
+  it("leaves other routers and unknown ids to the catalog's answer", () => {
+    expect(resolveModelReasoning("openrouter/auto", null)).toBeNull();
+    expect(resolveModelReasoning("nobody/unknown", undefined)).toBeUndefined();
+  });
+
+  it("lets a real catalog entry win over the router exception", () => {
+    const entry = { mandatory: false };
+    expect(resolveModelReasoning("openrouter/free", entry)).toBe(entry);
   });
 });
 

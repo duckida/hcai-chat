@@ -9,6 +9,7 @@ import {
 } from "@/components/primitives/menu";
 import {
   isThinkingOn,
+  resolveModelReasoning,
   resolveThinkingLevel,
   thinkingLevelLabel,
   thinkingOptionsFor,
@@ -36,7 +37,11 @@ import { useModels } from "@/stores/models";
  * accessible name.
  */
 export default function ThinkingPicker({ modelId, value, onChange }) {
-  const reasoning = useModels((state) => state.reasoningByModel[modelId]);
+  const reasoning = useModels((state) =>
+    // Same exception the send path applies, so the control is honest even
+    // before the catalog has loaded for a router that cannot be turned off.
+    resolveModelReasoning(modelId, state.reasoningByModel[modelId]),
+  );
   const options = thinkingOptionsFor(reasoning);
   const resolved = resolveThinkingLevel(value, reasoning);
 

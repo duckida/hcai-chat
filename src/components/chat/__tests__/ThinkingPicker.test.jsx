@@ -122,6 +122,19 @@ describe("ThinkingPicker", () => {
     expect(items(menu)).toEqual(["Off", "Low", "Medium", "High"]);
   });
 
+  it("hides the off switch for the free router before the catalog lists it", async () => {
+    // openrouter/free is not in the seeded map here: the router's mandatory
+    // reasoning is known without the catalog, so "Off" must not be offered
+    // even in the window before /api/models resolves.
+    const user = userEvent.setup();
+    render(
+      <ThinkingPicker modelId="openrouter/free" value="off" onChange={vi.fn()} />,
+    );
+
+    const menu = await openPicker(user, "Default");
+    expect(items(menu)).toEqual(["Default"]);
+  });
+
   it("falls back to a known level when handed one it does not have", async () => {
     // A hand-edited storage value must not leave the picker with no label and
     // no selected item.

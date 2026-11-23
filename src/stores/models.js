@@ -1,6 +1,7 @@
 "use client";
 
 import { createStore, useStore } from "@/lib/store";
+import { resolveModelReasoning } from "@/lib/thinking";
 
 const MODELS_ENDPOINT = "/api/models";
 const DEFAULT_CONTEXT_WINDOW = 128000;
@@ -54,10 +55,14 @@ export function normalizeModelCatalog(payload) {
     toolsSupported[model.id] =
       model.supported_parameters?.includes("tools") ?? false;
     // OpenRouter omits `reasoning` on non-reasoning and dynamic-router models,
-    // so null is a fact about the model. An id that is *absent* from this map
-    // is one the catalog has never heard of — a different case, and the
-    // thinking controls treat it differently.
-    reasoningByModel[model.id] = model.reasoning ?? null;
+    // so null is a fact about the model — except where a router still requires
+    // reasoning (`openrouter/free`), which `resolveModelReasoning` states. An
+    // id that is *absent* from this map is one the catalog has never heard of —
+    // a different case, and the thinking controls treat it differently.
+    reasoningByModel[model.id] = resolveModelReasoning(
+      model.id,
+      model.reasoning ?? null,
+    );
   }
 
   const grouped = {};

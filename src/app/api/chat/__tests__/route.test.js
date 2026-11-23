@@ -296,6 +296,25 @@ describe("/api/chat POST", () => {
     });
   });
 
+  it("keeps reasoning on for the free router, which rejects being switched off", async () => {
+    harness.create.mockResolvedValue({
+      choices: [{ message: { content: "x" }, finish_reason: "stop" }],
+    });
+
+    await POST(
+      makeReq({
+        model: "openrouter/free",
+        messages: [{ role: "user", content: "hi" }],
+        apiKey: "k",
+        thinkingLevel: "off",
+        stream: false,
+      }),
+    );
+
+    expect(lastParams().include_reasoning).toBe(true);
+    expect(lastParams().reasoning).toEqual({ enabled: true, exclude: false });
+  });
+
   it("reasons at the default level when the request names no level", async () => {
     harness.create.mockResolvedValue({
       choices: [{ message: { content: "x" }, finish_reason: "stop" }],

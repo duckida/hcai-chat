@@ -134,6 +134,16 @@ describe("normalizeModelCatalog", () => {
     expect(reasoningByModel["nobody/unknown"]).toBeUndefined();
   });
 
+  it("keeps reasoning mandatory for the free router the catalog leaves blank", () => {
+    // The catalog omits `reasoning` for routers; for openrouter/free that
+    // omission is not "cannot reason" — the endpoint rejects requests that
+    // switch reasoning off.
+    const { reasoningByModel } = normalizeModelCatalog({
+      data: [{ id: "openrouter/free", name: "Free Models Router" }],
+    });
+    expect(reasoningByModel["openrouter/free"]).toEqual({ mandatory: true });
+  });
+
   it("tolerates a payload with no data array", () => {
     expect(normalizeModelCatalog(undefined)).toEqual({
       grouped: {},

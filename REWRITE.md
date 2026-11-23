@@ -743,6 +743,20 @@ history.
    `-my-2 -mr-2` rather than `-m-2`: the shorthand also sets `margin-left`, which sorts after
    `ml-auto` and silently drops the star out of its right alignment. Measured in the browser —
    jsdom has no layout, so the class string is the only thing a unit test could assert.
+10. **`openrouter/free` requires reasoning, and the catalog does not say so.** The catalog omits
+    `reasoning` on dynamic routers, and the store read every omission as "this model cannot
+    reason" — so selecting the free router (including the balance-outage fallback) sent
+    `reasoning: { enabled: false }` and the proxy answered **400**, *"Reasoning is mandatory for
+    this endpoint and cannot be disabled."* Verified against the live endpoint (`enabled:
+    false` → 400, while an effort or `enabled: true` gets past validation to the free-quota
+    429). The exception lives in `lib/thinking.js`'s `resolveModelReasoning`, which the catalog
+    store, `ThinkingPicker`, `ChatApp` and the chat route all resolve through, so the control
+    and the request cannot disagree; a real catalog entry still wins if OpenRouter publishes
+    one. Pinned by `thinking` "states the free router's mandatory reasoning…" / "turns a stored
+    off level on for the free router", `models` "keeps reasoning mandatory for the free
+    router…", `ThinkingPicker` "hides the off switch for the free router before the catalog
+    lists it", and the chat route "keeps reasoning on for the free router…" — all five red
+    under a break that returned the catalog entry unchanged.
 
 ---
 

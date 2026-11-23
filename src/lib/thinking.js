@@ -55,6 +55,35 @@ const LABELS = {
 /** The level used when nothing else decides: the app's own default. */
 export const DEFAULT_THINKING_LEVEL = "medium";
 
+/**
+ * Models whose reasoning cannot be switched off even though the catalog says
+ * nothing about it.
+ *
+ * Dynamic routers omit `reasoning`, which normally means "cannot reason". The
+ * free router is the exception: it routes only to free models that reason and
+ * answers a request switching reasoning off with a 400 — "Reasoning is
+ * mandatory for this endpoint and cannot be disabled." The catalog still
+ * omits the field, so this is the only place that can state the fact, and a
+ * real catalog entry always wins over it.
+ */
+const MANDATORY_REASONING_MODELS = new Set(["openrouter/free"]);
+const MANDATORY_REASONING = Object.freeze({ mandatory: true });
+
+/**
+ * A model's reasoning capability as the controls should see it: the catalog
+ * entry when it has one, else the router exception, else what the catalog said
+ * (`null` for a known non-reasoning model, `undefined` for an unknown id).
+ *
+ * Both the store and the chat route resolve through here so the picker and the
+ * request cannot disagree about the free router.
+ */
+export function resolveModelReasoning(modelId, catalogEntry) {
+  if (catalogEntry != null) return catalogEntry;
+  return MANDATORY_REASONING_MODELS.has(modelId)
+    ? MANDATORY_REASONING
+    : catalogEntry;
+}
+
 // What an unknown model is offered. Deliberately the middle of the ladder
 // rather than all six: these are the efforts every reasoning model has taken
 // for as long as this app has had a toggle.
