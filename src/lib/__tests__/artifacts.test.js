@@ -4,6 +4,7 @@ import {
   extractHtmlArtifacts,
   getArtifactTitle,
   renameArtifact,
+  stripArtifactTags,
   updateArtifactAt,
 } from "../artifacts";
 
@@ -135,6 +136,18 @@ describe("ARTIFACT_INSTRUCTIONS", () => {
     expect(ARTIFACT_INSTRUCTIONS).toContain("</artifact>");
     expect(ARTIFACT_INSTRUCTIONS).toContain("<title>");
     expect(ARTIFACT_INSTRUCTIONS).toContain("no more than three words");
+  });
+});
+
+describe("stripArtifactTags", () => {
+  it("removes artifact tags but keeps inner content", () => {
+    const text = "Before\n<artifact>\n<html></html>\n</artifact>\nAfter";
+    expect(stripArtifactTags(text)).toBe("Before\n\n<html></html>\n\nAfter");
+  });
+
+  it("returns non-strings unchanged", () => {
+    expect(stripArtifactTags(null)).toBe(null);
+    expect(stripArtifactTags(undefined)).toBe(undefined);
   });
 });
 

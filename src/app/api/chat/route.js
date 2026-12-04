@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import {
   ARTIFACT_AGENT_MODE_INSTRUCTIONS,
   ARTIFACT_INSTRUCTIONS,
+  stripArtifactTags,
 } from "@/lib/artifacts";
 import { normalizeInlineViewFormat } from "@/lib/inline-view-options";
 import { buildInlineViewInstructions } from "@/lib/inline-views";
@@ -201,7 +202,25 @@ export async function POST(req) {
     });
 
     let systemPrompt = `Current date: ${dateStr}. Current time: ${timeStr} UTC.`;
-    const sanitizedMessages = sanitizeMessages(messages);
+    const sanitizedMessages = sanitizeMessages(messages).map((msg) => {
+      // When artifact mode is off, the model must not see the artifact
+      // protocol at all (not in the prompt, not in prior messages).
+      if (artifacts) return msg;
+      if (typeof msg.content === "string") {
+        return { ...msg, content: stripArtifactTags(msg.content) };
+      }
+      if (Array.isArray(msg.content)) {
+        return {
+          ...msg,
+          content: msg.content.map((part) =>
+            part?.type === "text" && typeof part.text === "string"
+              ? { ...part, text: stripArtifactTags(part.text) }
+              : part,
+          ),
+        };
+      }
+      return msg;
+    });
 
     // A system-role message is a legitimate thing for a client to send — the
     // title generator sends one on every conversation — but the prompts field

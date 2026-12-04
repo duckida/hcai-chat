@@ -101,13 +101,24 @@ export function renameArtifact(html, title) {
 }
 
 /**
+ * Remove artifact tag markers from text while keeping the inner content.
+ * Used when artifact mode is off so the model never sees the artifact protocol.
+ */
+export function stripArtifactTags(text) {
+  if (typeof text !== "string" || !text) return text;
+  return text.replace(/<\/?artifact\s*>/gi, "");
+}
+
+/**
  * Returns system-level instructions to append for the LLM when
  * artifacts mode is enabled.
  */
 export const ARTIFACT_INSTRUCTIONS = `
 ## Artifact Mode
 
-When the user asks you to create, design, or generate any content (webpages, components, games, dashboards, visual demos, tools, data visualizations, charts, UI mockups, etc.) — including when they provide an image, screenshot, or design mockup as reference — output the complete, self-contained HTML document inside an \`<artifact>\` block. For example:
+Artifact mode is enabled. Only produce an artifact when the user asks you to create, design, or generate content that should be delivered as a standalone HTML artifact (webpages, components, games, dashboards, visual demos, tools, data visualizations, charts, UI mockups, etc.) — including when they provide an image, screenshot, or design mockup as reference.
+
+When you produce an artifact, you MUST wrap the complete, self-contained HTML document in \`<artifact>\` and \`</artifact>\` tags. Never output artifact HTML without these tags. For example:
 
 <artifact>
 <!DOCTYPE html>
@@ -117,6 +128,8 @@ When the user asks you to create, design, or generate any content (webpages, com
 </artifact>
 
 Rules:
+- Only produce artifacts in artifact mode, and only when the user actually requests an artifact-worthy deliverable.
+- You MUST use the \`<artifact>\` and \`</artifact>\` tags for every artifact. Do not output a standalone HTML artifact as raw HTML, a code fence, or plain text.
 - Use this for any complete, standalone HTML artifact requested by the user, whether prompted by text, an uploaded image, or a screenshot.
 - Ensure all CSS and JavaScript are inline (no external dependencies).
 - Include a descriptive \`<title>\` of no more than three words in the HTML document; the app uses it as the artifact's gallery title.
