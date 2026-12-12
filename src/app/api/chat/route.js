@@ -407,43 +407,56 @@ export async function POST(req) {
           `[stream end] model=${model} finishReason=${finishReason ?? "none"} durationMs=${Math.round(totalDuration * 1000)} usage=${usageObj ? "yes" : "no"}`,
         );
 
-        if (usageObj || finishReason != null) {
-          const cost =
-            typeof usageObj?.cost === "number" ? usageObj.cost : null;
+        // A usage frame is only worth sending when the provider actually
+        // reported usage. Filling the gaps with zeros used to render as
+        // "0 tokens / Free" and, worse, snapped the client's context ring to
+        // zero — fabricated numbers read as facts.
+        if (usageObj) {
+          const cost = typeof usageObj.cost === "number" ? usageObj.cost : null;
           let finalCost = cost;
+          let costSource = cost == null ? null : "openrouter";
           if (finalCost == null) {
             const pricingMap = await getModelPricingMap();
             const pricing = pricingMap[model];
             if (pricing) {
               finalCost = calcApiCost(
                 pricing,
-                usageObj?.prompt_tokens ?? 0,
+                usageObj.prompt_tokens ?? 0,
                 outputTokens,
               );
+              // Catalog price × native counts: the best figure available when
+              // the route reported no billed cost, but not what was charged.
+              if (finalCost != null) costSource = "catalog";
             }
           }
           send({
             type: "usage",
             usage: {
               model,
-              inputTokens: usageObj?.prompt_tokens ?? 0,
+              inputTokens: usageObj.prompt_tokens ?? 0,
               outputTokens,
+              cachedTokens: usageObj.prompt_tokens_details?.cached_tokens ?? 0,
               reasoningTokens:
-                usageObj?.completion_tokens_details?.reasoning_tokens ?? 0,
+                usageObj.completion_tokens_details?.reasoning_tokens ?? 0,
               totalTokens:
-                usageObj?.total_tokens ??
-                (usageObj?.prompt_tokens ?? 0) +
-                  (usageObj?.completion_tokens ?? 0),
+                usageObj.total_tokens ??
+                (usageObj.prompt_tokens ?? 0) +
+                  (usageObj.completion_tokens ?? 0),
               duration: totalDuration,
               generationDuration,
+              // OpenRouter's throughput definition is completion tokens ÷
+              // the whole generation window, TTFT included. Timing from the
+              // first forwarded delta instead measured our own hop and
+              // reported a speed the model never ran at.
               tokensPerSecond:
-                generationDuration > 0
-                  ? Math.round((outputTokens / generationDuration) * 100) / 100
-                  : 0,
+                totalDuration > 0 && outputTokens > 0
+                  ? Math.round((outputTokens / totalDuration) * 100) / 100
+                  : null,
               ...(firstOutputAt != null
                 ? { timeToFirstOutputMs: firstOutputAt - startedAt }
                 : {}),
               cost: finalCost,
+              costSource,
             },
           });
         }

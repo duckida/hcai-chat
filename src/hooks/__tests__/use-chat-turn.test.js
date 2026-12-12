@@ -2,7 +2,11 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { generateTitle } from "@/lib/api-client";
 import { useChatTurn } from "@/hooks/use-chat-turn";
-import { resetConversations, useConversations } from "@/stores/conversations";
+import {
+  conversationsActions,
+  resetConversations,
+  useConversations,
+} from "@/stores/conversations";
 import { resetTurn } from "@/stores/turn";
 
 vi.mock("@/lib/api-client", async () => {
@@ -1407,11 +1411,181 @@ describe("useChatTurn", () => {
     expect(finalMessage.metrics.outputTokens).toBe(12);
     expect(finalMessage.metrics.totalTokens).toBe(162);
 
-    // The conversation's context usage is the summed total too.
+    // The strip sums the turn; the context ring does not. Every round resends
+    // the whole history, so summing rounds would count it once per tool call —
+    // the latest round's frame is the window fill.
     const conv = result.result.current.conversations.conversations.find(
       (c) => c.id === result.result.current.conversations.activeConversation,
     );
-    expect(conv.contextUsage).toBe(162);
+    expect(conv.contextUsage).toBe(57);
+    expect(result.result.current.stream.contextUsage).toBe(57);
+  });
+
+  it("shows the latest round's fill while a tool call is still running", async () => {
+    // This is the window where a summed total used to sit on the ring for as
+    // long as the next sandbox command took: two rounds of usage frames are
+    // in, and round 3 has not started. The final snap hid the bug, so the
+    // assertion has to happen mid-turn.
+    const rounds = [
+      [
+        toolCall(0, "call_1", "execute_code", '{"code":"1"}'),
+        usageFrame(100, 5),
+        "data: [DONE]\n\n",
+      ],
+      [
+        toolCall(0, "call_2", "execute_code", '{"code":"2"}'),
+        usageFrame(50, 7),
+        "data: [DONE]\n\n",
+      ],
+      [delta("done"), usageFrame(60, 3), "data: [DONE]\n\n"],
+    ];
+    const sandboxOk = () =>
+      Response.json({
+        stdout: "1",
+        stderr: "",
+        exitCode: 0,
+        sandboxId: "sbx-1",
+        action: "execute",
+      });
+    let sandboxCalls = 0;
+    let releaseSandbox;
+    const sandboxGate = new Promise((resolve) => {
+      releaseSandbox = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (url) => {
+        if (url === "/api/chat") return makeStreamResponse(rounds.shift());
+        if (url === "/api/sandbox") {
+          sandboxCalls += 1;
+          return sandboxCalls === 1 ? sandboxOk() : sandboxGate;
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+    const result = await setup({ agentModeEnabled: true });
+
+    await act(async () => {
+      void result.result.current.stream.send("go", []);
+    });
+
+    // Round 2 reported 50 + 7; the turn's sum is 162. The window holds 57.
+    expect(result.result.current.stream.contextUsage).toBe(57);
+
+    await act(async () => {
+      releaseSandbox(sandboxOk());
+      await sandboxGate;
+    });
+
+    expect(result.result.current.stream.contextUsage).toBe(63);
+  });
+
+  it("keeps the last real fill when a later round reports no usage", async () => {
+    // The route omits the usage frame when the provider reported none instead
+    // of sending zeros, so the ring must fall back to the last fact it has.
+    const fetchMock = mockLoopFetch({
+      chatRounds: [
+        [
+          toolCall(0, "call_1", "javascript_calculator", '{"expression":"1+1"}'),
+          usageFrame(100, 5),
+          "data: [DONE]\n\n",
+        ],
+        [delta("Two."), "data: [DONE]\n\n"],
+      ],
+      toolsResponse: Response.json({
+        tool: "javascript_calculator",
+        result: "2",
+        rawResult: 2,
+        sources: [],
+        metadata: {},
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await setup();
+
+    await act(async () => {
+      await result.result.current.stream.send("what is 1+1?", []);
+    });
+
+    const conv = result.result.current.conversations.conversations.find(
+      (c) => c.id === result.result.current.conversations.activeConversation,
+    );
+    expect(conv.contextUsage).toBe(105);
+    expect(result.result.current.stream.contextUsage).toBe(105);
+  });
+
+  it("retracts the streamed guess when no round reports usage", async () => {
+    // A turn that never gets a usage frame has no measured total. The ring
+    // must fall back to the last real fill, not keep the chars/4 estimate as
+    // if the provider had confirmed it.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        makeStreamResponse([delta("Hello there"), "data: [DONE]\n\n"]),
+      ),
+    );
+    const result = await setup();
+    conversationsActions.newConversation({
+      id: "conv-known-fill",
+      messages: [],
+      contextUsage: 400,
+    });
+
+    await act(async () => {
+      await result.result.current.stream.send("hi", []);
+    });
+
+    expect(result.result.current.stream.contextUsage).toBe(400);
+  });
+
+  it("keeps cost unknown when no round reported one", async () => {
+    // 0 is a real figure ("this model is free"); null means nobody said.
+    const fetchMock = mockLoopFetch({
+      chatRounds: [
+        [
+          toolCall(0, "call_1", "javascript_calculator", '{"expression":"1+1"}'),
+          `data: ${JSON.stringify({
+            type: "usage",
+            usage: {
+              model: "xiaomi/mimo-v2.5",
+              inputTokens: 10,
+              outputTokens: 2,
+              totalTokens: 12,
+              cost: null,
+            },
+          })}\n\n`,
+          "data: [DONE]\n\n",
+        ],
+        [
+          delta("Two."),
+          `data: ${JSON.stringify({
+            type: "usage",
+            usage: {
+              model: "xiaomi/mimo-v2.5",
+              inputTokens: 20,
+              outputTokens: 3,
+              totalTokens: 23,
+            },
+          })}\n\n`,
+          "data: [DONE]\n\n",
+        ],
+      ],
+      toolsResponse: Response.json({
+        tool: "javascript_calculator",
+        result: "2",
+        rawResult: 2,
+        sources: [],
+        metadata: {},
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await setup();
+
+    await act(async () => {
+      await result.result.current.stream.send("what is 1+1?", []);
+    });
+
+    expect(finalAssistantOf(result).metrics.cost).toBeNull();
   });
 
   it("carries the search context into the NEXT turn's request", async () => {

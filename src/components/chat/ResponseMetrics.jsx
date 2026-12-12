@@ -40,21 +40,32 @@ export default function ResponseMetrics({ usage, duration }) {
 
   const inputTokens = usage.inputTokens || 0;
   const outputTokens = usage.outputTokens || 0;
-  const totalTokens = inputTokens + outputTokens;
+  // OpenRouter's own total when it reported one; the sum is only a fallback
+  // for a frame that omitted it.
+  const totalTokens = usage.totalTokens ?? inputTokens + outputTokens;
+  const cachedTokens = usage.cachedTokens || 0;
+  const reasoningTokens = usage.reasoningTokens || 0;
+  // Never derived here. The route computes it from OpenRouter's token counts
+  // and the generation window; recomputing from `duration` in the strip would
+  // report a different speed than the one the API measured.
   const tokensPerSecond =
-    usage.tokensPerSecond != null
-      ? usage.tokensPerSecond
-      : duration > 0
-        ? outputTokens / duration
-        : 0;
+    typeof usage.tokensPerSecond === "number" ? usage.tokensPerSecond : null;
   const cost = usage.cost ?? null;
+  const costNote =
+    usage.costSource === "catalog"
+      ? "Estimated from OpenRouter's catalog prices."
+      : usage.costSource === "mixed"
+        ? "Partly billed, partly estimated from catalog prices."
+        : null;
 
   return (
     <div className="flex flex-wrap items-center gap-3 mt-3 text-xs text-muted-foreground px-1">
       <Metric icon={Hash} value={`${totalTokens} tokens`} label="Token usage">
         <p className="font-medium">Token Usage</p>
         <p>Input: {inputTokens}</p>
+        {cachedTokens > 0 && <p>Cached input: {cachedTokens}</p>}
         <p>Output: {outputTokens}</p>
+        {reasoningTokens > 0 && <p>Reasoning: {reasoningTokens}</p>}
       </Metric>
 
       <Metric
@@ -67,10 +78,13 @@ export default function ResponseMetrics({ usage, duration }) {
 
       <Metric
         icon={Zap}
-        value={`${tokensPerSecond.toFixed(2)} t/s`}
+        value={
+          tokensPerSecond == null ? "—" : `${tokensPerSecond.toFixed(2)} t/s`
+        }
         label="Tokens per second"
       >
-        Tokens per second (speed)
+        <p className="font-medium">Tokens per second</p>
+        <p>Output tokens ÷ generation time, including time to first token.</p>
       </Metric>
 
       {cost !== null && (
@@ -78,6 +92,7 @@ export default function ResponseMetrics({ usage, duration }) {
           <p className="font-medium">Cost</p>
           <p>Model: {usage.model}</p>
           <p>Total: {formatPrice(cost)}</p>
+          {costNote && <p>{costNote}</p>}
         </Metric>
       )}
     </div>

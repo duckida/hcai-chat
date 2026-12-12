@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import ResponseMetrics from "../ResponseMetrics";
 
@@ -19,7 +20,9 @@ describe("ResponseMetrics", () => {
         duration={undefined}
       />,
     );
-    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Generation time" }),
+    ).toHaveTextContent("—");
     expect(screen.queryByText(/NaN/)).not.toBeInTheDocument();
   });
 
@@ -73,24 +76,33 @@ describe("ResponseMetrics", () => {
     expect(screen.getByText("2m 5s")).toBeInTheDocument();
   });
 
-  it("displays tokens per second", () => {
+  it("displays tokens per second reported by the route", () => {
     render(
       <ResponseMetrics
-        usage={{ inputTokens: 1, outputTokens: 100, model: "google/gemini-3.1-flash-lite" }}
+        usage={{
+          inputTokens: 1,
+          outputTokens: 100,
+          tokensPerSecond: 50,
+          model: "google/gemini-3.1-flash-lite",
+        }}
         duration={2}
       />,
     );
     expect(screen.getByText("50.00 t/s")).toBeInTheDocument();
   });
 
-  it("shows zero t/s when duration is 0", () => {
+  it("never derives a rate from the clock when the route sent none", () => {
+    // 100 output tokens over 2s *looks* like 50 t/s, which is exactly the
+    // fabricated number this strip must not show: only OpenRouter's token
+    // counts over its own generation window may produce a rate.
     render(
       <ResponseMetrics
         usage={{ inputTokens: 1, outputTokens: 100, model: "google/gemini-3.1-flash-lite" }}
-        duration={0}
+        duration={2}
       />,
     );
-    expect(screen.getByText("0.00 t/s")).toBeInTheDocument();
+    expect(screen.queryByText(/t\/s/)).not.toBeInTheDocument();
+    expect(screen.getByText("—")).toBeInTheDocument();
   });
 
   it("does not display cost when cost is null", () => {
@@ -121,5 +133,70 @@ describe("ResponseMetrics", () => {
       />,
     );
     expect(screen.getByText("$0.0123")).toBeInTheDocument();
+  });
+
+  it("uses the total OpenRouter reported rather than re-adding the parts", () => {
+    // Total is the billed figure; when it disagrees with input + output the
+    // frame's own total is the one that is right.
+    render(
+      <ResponseMetrics
+        usage={{
+          inputTokens: 100,
+          outputTokens: 50,
+          totalTokens: 162,
+          model: "google/gemini-3.1-flash-lite",
+        }}
+        duration={1}
+      />,
+    );
+    expect(screen.getByText("162 tokens")).toBeInTheDocument();
+  });
+
+  it("shows OpenRouter's cached and reasoning token counts", async () => {
+    const user = userEvent.setup();
+    render(
+      <ResponseMetrics
+        usage={{
+          inputTokens: 100,
+          outputTokens: 50,
+          totalTokens: 150,
+          cachedTokens: 40,
+          reasoningTokens: 25,
+          model: "google/gemini-3.1-flash-lite",
+        }}
+        duration={1}
+      />,
+    );
+
+    await user.tab();
+    const tooltip = await screen.findByRole("tooltip");
+    expect(within(tooltip).getByText("Cached input: 40")).toBeInTheDocument();
+    expect(within(tooltip).getByText("Reasoning: 25")).toBeInTheDocument();
+  });
+
+  it("says so when the cost was estimated rather than billed", async () => {
+    const user = userEvent.setup();
+    render(
+      <ResponseMetrics
+        usage={{
+          inputTokens: 1,
+          outputTokens: 1,
+          model: "google/gemini-3.1-flash-lite",
+          cost: 0.01,
+          costSource: "catalog",
+        }}
+        duration={1}
+      />,
+    );
+
+    // The cost metric is the last trigger in the strip.
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    const tooltip = await screen.findByRole("tooltip");
+    expect(
+      within(tooltip).getByText("Estimated from OpenRouter's catalog prices."),
+    ).toBeInTheDocument();
   });
 });

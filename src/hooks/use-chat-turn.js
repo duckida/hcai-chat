@@ -53,28 +53,49 @@ function estimateOutputTokens(chars) {
 }
 
 /**
+ * The tokens a round actually left in the context window: OpenRouter reports
+ * that round's prompt + completion, and since every round resends the whole
+ * history the latest round's total *is* the window fill. Summing rounds (the
+ * old behaviour) double-counted the conversation once per tool round.
+ */
+function windowTokens(usage) {
+  if (!usage) return null;
+  if (typeof usage.totalTokens === "number") return usage.totalTokens;
+  const total = (usage.inputTokens || 0) + (usage.outputTokens || 0);
+  return total > 0 ? total : null;
+}
+
+/**
  * The route reports one usage frame per round now that the agent loop drives
  * rounds client-side; the turn's metrics are the sum across rounds. Token
  * counts and durations add, the rate is recomputed from the totals, and
  * time-to-first-output is the first round's (the only one with a cold start).
+ * Cost stays null when no round reported one — 0 means "known to be free".
  */
 function sumMetricsFrames(a, b) {
   const sum = (x, y) => (x || 0) + (y || 0);
+  const sumCost = (x, y) => (x == null && y == null ? null : sum(x, y));
   const duration = sum(a.duration, b.duration);
   const outputTokens = sum(a.outputTokens, b.outputTokens);
+  const costSource =
+    a.costSource === b.costSource ? (a.costSource ?? null) : "mixed";
   return {
     ...a,
     ...b,
     inputTokens: sum(a.inputTokens, b.inputTokens),
     outputTokens,
+    cachedTokens: sum(a.cachedTokens, b.cachedTokens),
     reasoningTokens: sum(a.reasoningTokens, b.reasoningTokens),
     totalTokens: sum(a.totalTokens, b.totalTokens),
     duration,
     generationDuration: sum(a.generationDuration, b.generationDuration),
     tokensPerSecond:
-      duration > 0 ? Math.round((outputTokens / duration) * 100) / 100 : 0,
+      duration > 0 && outputTokens > 0
+        ? Math.round((outputTokens / duration) * 100) / 100
+        : null,
     timeToFirstOutputMs: a.timeToFirstOutputMs ?? b.timeToFirstOutputMs ?? null,
-    cost: sum(a.cost, b.cost),
+    cost: sumCost(a.cost, b.cost),
+    costSource,
   };
 }
 
@@ -198,7 +219,12 @@ export function useChatTurn({
   // funnel every replayed byte goes through.
   const pendingReplayClear = useRef(false);
   const activeUsageConversationRef = useRef(null);
+  // The latest round's usage frame — the only number the context ring may
+  // show as fact, because that frame is the window fill OpenRouter counted.
   const lastUsageRef = useRef(null);
+  // What the live estimate adds to: the last real window fill known for this
+  // conversation. Reset per turn from the conversation, never from a guess.
+  const contextBaseRef = useRef(0);
   const predictedOutputTokensRef = useRef(0);
 
   const resetForConversation = useCallback((conversation) => {
@@ -245,6 +271,13 @@ export function useChatTurn({
       // switching chats mid-stream doesn't attribute tokens to the wrong one.
       activeUsageConversationRef.current = currentId;
       predictedOutputTokensRef.current = 0;
+      // A new turn starts from the fill the conversation already has. The
+      // previous turn's frame is not a valid base: a multi-round turn's frame
+      // was a sum, and it is no longer what this conversation holds.
+      lastUsageRef.current = null;
+      contextBaseRef.current =
+        conversationsRef.current.find((c) => c.id === currentId)
+          ?.contextUsage || 0;
 
       const e2bApiKey = getStoredE2bApiKey();
       let sandboxId =
@@ -453,8 +486,17 @@ export function useChatTurn({
         const snapToActualUsage = () => {
           const actual = lastUsageRef.current;
           predictedOutputTokensRef.current = 0;
-          if (!actual) return;
-          const total = (actual.inputTokens || 0) + (actual.outputTokens || 0);
+          const total = windowTokens(actual);
+          if (total == null) {
+            // No frame, no fact. Retract the streamed guess back to the last
+            // real fill instead of leaving an estimate on the ring as if it
+            // had been measured.
+            if (activeUsageConversationRef.current === currentId) {
+              setContextUsage(contextBaseRef.current);
+            }
+            return;
+          }
+          contextBaseRef.current = total;
           if (activeUsageConversationRef.current === currentId) {
             setContextUsage(total);
           }
@@ -468,11 +510,12 @@ export function useChatTurn({
 
         const bumpPredictedUsage = (chars) => {
           if (chars <= 0) return;
+          // The one place a number is estimated: text already on screen has
+          // no token count until the round ends. Counted from the last real
+          // fill, and replaced by OpenRouter's count the moment it arrives.
           predictedOutputTokensRef.current += estimateOutputTokens(chars);
-          const inputBase = lastUsageRef.current?.inputTokens || 0;
-          const outputBase = lastUsageRef.current?.outputTokens || 0;
           const total =
-            inputBase + outputBase + predictedOutputTokensRef.current;
+            contextBaseRef.current + predictedOutputTokensRef.current;
           if (activeUsageConversationRef.current === currentId) {
             predictContextUsage(total);
           }
@@ -809,25 +852,26 @@ export function useChatTurn({
             onSearchResult,
             onMetrics: (metricsData) => {
               if (!metricsData) return;
-              // Each round reports its own usage; the turn's metrics are the
-              // sum, and the running total is what the final message carries.
+              // Each round reports its own usage; the strip shows the turn's
+              // sum, while the context ring shows the latest round's fill —
+              // that frame is the only one that describes the window.
               totalMetrics = totalMetrics
                 ? sumMetricsFrames(totalMetrics, metricsData)
                 : { ...metricsData };
               metrics = totalMetrics;
-              lastUsageRef.current = totalMetrics;
+              lastUsageRef.current = metricsData;
               predictedOutputTokensRef.current = 0;
-              const total =
-                (totalMetrics.inputTokens || 0) +
-                (totalMetrics.outputTokens || 0);
+              const fill = windowTokens(metricsData);
+              if (fill == null) return;
+              contextBaseRef.current = fill;
               const usageFor = activeUsageConversationRef.current;
               if (usageFor) {
                 conversationsActions.patchConversation(usageFor, {
-                  contextUsage: total,
+                  contextUsage: fill,
                 });
               }
               if (usageFor === currentId) {
-                setContextUsage(total);
+                setContextUsage(fill);
               }
             },
             maxTokens,

@@ -61,6 +61,7 @@ const USAGE = {
   completion_tokens: 7,
   total_tokens: 12,
   cost: 0.001,
+  prompt_tokens_details: { cached_tokens: 2 },
   completion_tokens_details: { reasoning_tokens: 3 },
 };
 
@@ -76,6 +77,21 @@ const drain = async (res) => {
   }
   return out;
 };
+
+// The parsed `data:` frames of a drained stream, in order.
+const frames = (out) =>
+  out
+    .split("\n\n")
+    .map((line) => line.replace(/^data: /, ""))
+    .filter((line) => line && line !== "[DONE]")
+    .map((line) => {
+      try {
+        return JSON.parse(line);
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
 
 const lastParams = () => harness.create.mock.calls[0][0];
 
@@ -484,8 +500,100 @@ describe("/api/chat POST", () => {
     expect(out).toContain('"inputTokens":5');
     expect(out).toContain('"outputTokens":7');
     expect(out).toContain('"reasoningTokens":3');
+    expect(out).toContain('"cachedTokens":2');
     expect(out).toContain('"cost":0.001');
+    expect(out).toContain('"costSource":"openrouter"');
     expect(out).toContain("data: [DONE]");
+  });
+
+  it("reports no usage frame when the provider reported none", async () => {
+    // A frame of zeros used to render as "0 tokens / Free" and reset the
+    // context ring to zero. Absent data must stay absent.
+    harness.create.mockReturnValue(
+      streamOf([contentChunk("hi"), finish("stop")]),
+    );
+
+    const res = await POST(
+      makeReq({
+        model: TEST_MODEL,
+        messages: [{ role: "user", content: "hi" }],
+        apiKey: "k",
+      }),
+    );
+
+    const out = await drain(res);
+    expect(out).not.toContain('"type":"usage"');
+    expect(out).toContain("data: [DONE]");
+  });
+
+  it("measures tokens per second over the whole generation window", async () => {
+    // Every clock read advances 100ms, so the whole window and the
+    // first-delta window are different numbers and the rate can only match
+    // one of them. OpenRouter defines the rate over the whole window, TTFT
+    // included; the first-delta window measured our own hop.
+    let clock = 0;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => {
+      clock += 100;
+      return clock;
+    });
+    harness.create.mockReturnValue(
+      streamOf([contentChunk("hi"), contentChunk(" there"), finish("stop", USAGE)]),
+    );
+
+    let out;
+    try {
+      const res = await POST(
+        makeReq({
+          model: TEST_MODEL,
+          messages: [{ role: "user", content: "hi" }],
+          apiKey: "k",
+        }),
+      );
+      out = await drain(res);
+    } finally {
+      now.mockRestore();
+    }
+
+    const usage = frames(out).find((f) => f.type === "usage").usage;
+    expect(usage.generationDuration).toBeLessThan(usage.duration);
+    expect(usage.tokensPerSecond).toBeCloseTo(
+      usage.outputTokens / usage.duration,
+      2,
+    );
+  });
+
+  it("marks a catalog-derived cost as an estimate", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({
+          data: { [TEST_MODEL]: { input: 0.001, output: 0.002 } },
+        }),
+      ),
+    );
+    const noCost = { ...USAGE };
+    delete noCost.cost;
+    harness.create.mockReturnValue(
+      streamOf([contentChunk("hi"), finish("stop", noCost)]),
+    );
+
+    try {
+      const res = await POST(
+        makeReq({
+          model: TEST_MODEL,
+          messages: [{ role: "user", content: "hi" }],
+          apiKey: "k",
+        }),
+      );
+      const usage = frames(await drain(res)).find(
+        (f) => f.type === "usage",
+      ).usage;
+      // 5 prompt × 0.001 + 7 completion × 0.002
+      expect(usage.cost).toBeCloseTo(0.019, 6);
+      expect(usage.costSource).toBe("catalog");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("emits an error event and closes the stream on create() failure", async () => {
