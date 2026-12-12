@@ -1,37 +1,26 @@
-# HCAI Chat
+# Hack Club AI Chat
+## what is this?
+A modern web based chat interface for Hack Club AI with many features that make it similar to frontier chat UIs!
 
-A (vibe-coded) chat interface for Hack Club AI. 
+Some features include web search (powered by Exa), HTML artifacts, inline graphs/tools, metrics (eg. token speed, cost), agent mode (cloud sandbox to run commands & make files in), and customizable themes!
 
-## Features
-- Agent Mode - executes JavaScript and shell commands in a per-conversation secure sandbox (e2b), with inline code blocks, live output, and file downloads
-- Web search
-- HTML artifacts
-- File uploads (images, PDFs, text)
-- Conversation history with search and rename
-- Thinking/reasoning display
-- Response metrics (tokens, time, cost, context)
-- Dark mode and theme customization
+## how does it work?
+HCAI chat runs on a server such as Nest or Vercel, and responses go through a proxy from the client to the server. The OpenAI SDK is used for communicating with the models, and the whole thing is written in Next.js using shadcn UI.
 
-## Setup
+## screenshots
 
+<img width="1470" height="836" alt="image" src="https://github.com/user-attachments/assets/1f907d01-9e7d-4c85-8010-351ad37af900" />
+<img width="1470" height="836" alt="image" src="https://github.com/user-attachments/assets/31c26900-95f8-4182-883b-27bee5ba94d9" />
+
+
+## setup
 1. Install dependencies:
-   `npm install`
-
+   `npm i`
 2. Run the development server:
    `npm run dev`
-
 3. Open http://localhost:3000
 
-You need an API key from ai.hackclub.com.
+You need an API key from ai.hackclub.com which is free for ages 13-18!
 
-## Scripts
-
-- `npm run dev` - Start dev server
-- `npm run build` - Build for production
-- `npm run lint` - Run Biome linter
-- `npm run format` - Format code with Biome
-- `npm run test` - Run tests
-
-## Tech Stack
-
-Next.js (App Router), Tailwind CSS v4, Shadcn UI, AI SDK v6, Streamdown, Framer Motion, e2b, Biome, Vitest.
+## ai declaration
+The majority of this project was programmed by AI, this readme was written by a human :D
