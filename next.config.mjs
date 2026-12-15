@@ -14,6 +14,11 @@ const nextConfig = {
     // compile-time cost.
     webpackMemoryOptimizations: true,
   },
+  // The AI SDK and its provider pull a large dependency graph into the route
+  // bundle. Bundling them pushed the 2 GB production build into SIGKILL; kept
+  // external, the route chunk drops from ~454 KB to ~20 KB and they are
+  // required from node_modules at runtime (they are production deps).
+  serverExternalPackages: ["ai", "@openrouter/ai-sdk-provider"],
   productionBrowserSourceMaps: false,
   // Prerender source maps are materialised in memory for every page; the build
   // dies at "Generating static pages" without this off.
