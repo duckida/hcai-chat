@@ -10,26 +10,51 @@ import { resetSettings, settingsStore } from "@/stores/settings";
 import { readTurnDeltas, resetTurn, turnStore } from "@/stores/turn";
 import Message from "../Message";
 
-const upstream = vi.hoisted(() => ({ create: vi.fn() }));
-vi.mock("openai", () => ({
-  default: class {
-    constructor() {
-      return { chat: { completions: { create: upstream.create } } };
-    }
-  },
-}));
+const builder = vi.hoisted(() => ({ requests: [], respond: null }));
 
-function responseStream(html) {
+vi.mock("@openrouter/ai-sdk-provider", async (importOriginal) => {
+  const actual = await importOriginal();
   return {
-    async *[Symbol.asyncIterator]() {
-      yield { choices: [{ delta: { reasoning: "Building the chart" } }] };
-      yield { choices: [{ delta: { content: html } }] };
-      yield {
-        choices: [{ delta: {}, finish_reason: "stop" }],
-        usage: { prompt_tokens: 5, completion_tokens: 10, total_tokens: 15, cost: 0.001 },
-      };
-    },
+    ...actual,
+    createOpenRouter: (opts) =>
+      actual.createOpenRouter({
+        ...opts,
+        fetch: async (_url, init) => {
+          const body = JSON.parse(init.body);
+          builder.requests.push(body);
+          return builder.respond(body, builder.requests.length - 1);
+        },
+      }),
   };
+});
+
+const wireChunk = (delta, finish = null, extra = {}) =>
+  `data: ${JSON.stringify({
+    id: "chatcmpl-test",
+    object: "chat.completion.chunk",
+    created: 0,
+    model: "m",
+    choices: [{ index: 0, delta, finish_reason: finish }],
+    ...extra,
+  })}\n\n`;
+
+function streamResponse(html) {
+  return new Response(
+    [
+      wireChunk({ reasoning: "Building the chart" }),
+      wireChunk({ content: html }),
+      wireChunk({}, "stop", {
+        usage: {
+          prompt_tokens: 5,
+          completion_tokens: 10,
+          total_tokens: 15,
+          cost: 0.001,
+        },
+      }),
+      "data: [DONE]\n\n",
+    ].join(""),
+    { headers: { "content-type": "text/event-stream" } },
+  );
 }
 
 beforeEach(() => {
@@ -46,7 +71,8 @@ beforeEach(() => {
     inlineViewModel: "qwen/qwen3.6-flash",
     openRouterProviders: { "qwen/qwen3.6-flash": "alibaba/fp8" },
   });
-  upstream.create.mockReset();
+  builder.requests.length = 0;
+  builder.respond = null;
   vi.stubGlobal("fetch", vi.fn(async (url, options) => {
     expect(url).toBe("/api/chat");
     return POST({ json: async () => JSON.parse(options.body) });
@@ -56,7 +82,7 @@ beforeEach(() => {
 describe("description view generation", () => {
   it("runs a saved brief through the real route, stream parser, cache and sandboxed frame", async () => {
     const html = '<div class="hcai-view">Completed chart</div>';
-    upstream.create.mockResolvedValue(responseStream(html));
+    builder.respond = () => streamResponse(html);
     turnStore.setState({ streamingContent: "A separate chat answer", streamingThinking: "Separate reasoning" });
     const turnBefore = turnStore.getState();
     const conversationsBefore = conversationsStore.getState();
@@ -74,13 +100,19 @@ describe("description view generation", () => {
     expect(conversationsStore.getState()).toBe(conversationsBefore);
     expect(readTurnDeltas()).toEqual({ content: "", thinking: "" });
 
-    const params = upstream.create.mock.calls[0][0];
+    expect(builder.requests).toHaveLength(1);
+    const params = builder.requests[0];
     expect(params.stream).toBe(true);
     expect(params.provider).toEqual({ only: ["alibaba/fp8"] });
     expect(params.reasoning).toEqual({ enabled: true, exclude: false });
     expect(params.messages).toHaveLength(2);
-    expect(params.messages[0].content).toContain("You build one small, self-contained HTML visual");
-    expect(params.messages[0].content).not.toContain("## Inline Views");
+    const systemText = (params.messages[0].content ?? [])
+      .filter((part) => part.type === "text")
+      .map((part) => part.text)
+      .join("");
+    expect(params.messages[0].role).toBe("system");
+    expect(systemText).toContain("You build one small, self-contained HTML visual");
+    expect(systemText).not.toContain("## Inline Views");
     expect(params.messages[1]).toEqual({ role: "user", content: "A chart of monthly rainfall" });
 
     const key = inlineViewKey("A chart of monthly rainfall");
@@ -89,19 +121,25 @@ describe("description view generation", () => {
     view.unmount();
     render(<Message message={message} />);
     expect(screen.getByTitle("Rainfall").getAttribute("srcdoc")).toContain(html);
-    expect(upstream.create).toHaveBeenCalledTimes(1);
+    expect(builder.requests).toHaveLength(1);
   });
 
   it("shows the builder error and retries through the same pipeline", async () => {
     const user = userEvent.setup();
-    upstream.create.mockRejectedValueOnce(new Error("Builder unavailable"));
-    upstream.create.mockResolvedValueOnce(responseStream("<div>Recovered chart</div>"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    builder.respond = (_body, index) =>
+      index === 0
+        ? new Response(
+            JSON.stringify({ error: { message: "Builder unavailable" } }),
+            { status: 502, headers: { "content-type": "application/json" } },
+          )
+        : streamResponse("<div>Recovered chart</div>");
     render(<Message message={{ role: "assistant", content: '<inline title="Retry">A chart</inline>' }} />);
 
     expect(await screen.findByText(/couldn't generate this view/i)).toBeInTheDocument();
     expect(screen.queryByTitle("Retry")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect((await screen.findByTitle("Retry")).getAttribute("srcdoc")).toContain("Recovered chart");
-    expect(upstream.create).toHaveBeenCalledTimes(2);
+    expect(builder.requests).toHaveLength(2);
   });
 });

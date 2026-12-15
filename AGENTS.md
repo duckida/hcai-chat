@@ -139,26 +139,42 @@ partial frame waits for its boundary rather than being decoded early, and
 `[DONE]` dispatches as `SSE_DONE`.
 
 The one blind spot that remained — a clean upstream cut mid-answer — is closed
-on the server: `streamText` ends such a cut with `finishReason: "other"` (a
-normal end is `stop`/`length`/`tool-calls`; probed), and the route then closes
-**markerless** instead of writing `[DONE]`, so the client's continue logic
-resumes the answer rather than committing the truncation. The `[stream start]`
-/ `[stream end]` logs (finishReason, duration, steps, usage) correlate with the
-client's markerless-EOF warning to identify which leg a cut happens on.
+on the server: the route checks `result.rawFinishReason`, **not** the unified
+`finishReason`. A clean upstream cut leaves `rawFinishReason` undefined while
+the unified enum says `"other"` (or `"tool-calls"` if the cut followed tool
+calls, because the provider relabels it), and an error frame also leaves the raw
+reason undefined but is caught first by the error state. On a real cut the route
+closes **markerless** instead of writing `[DONE]`, so the client's continue
+logic resumes the answer rather than committing the truncation. The
+`[stream end]` logs (finishReason, rawFinishReason, duration, usage) correlate
+with the client's markerless-EOF warning to identify which leg a cut happens
+on.
+
+Four route invariants that look like style but are not:
+- `compatibility: "strict"` on the provider — only strict mode sends
+  `stream_options.include_usage`; the default drops every usage/cost metric.
+- `maxRetries: 0` on both `streamText` and `generateText` — the client owns
+  retry/replay/continue, and an SDK retry would duplicate billed requests.
+- reasoning/provider-routing settings go on the **model** object
+  (`reasoningSettingsFor`, `provider.only`), not call-level `providerOptions`,
+  which the provider spreads raw without camelCase→snake_case translation.
+- reasoning details the client synthesizes carry `format: "unknown"`; the
+  provider defaults a missing format to `anthropic-claude-v1` and drops
+  unsigned entries, taking the whole reasoning part with them.
 
 ### The agent loop is client-side
 The browser drives the loop: each round is one short stream, the route opens a
-single `client.chat.completions.create` round (the official OpenAI SDK against
-`https://ai.hackclub.com/proxy/v1`) and emits the upstream deltas in the
-wire-shape the client already parses (`content`, `thinking` from
-`delta.reasoning`/`reasoning_details`, `tool_calls`), and tool execution
-itself happens on the client via the on-demand endpoints (`/api/sandbox` for
-E2B, `/api/tools` for search/calculator — keys stay server-side). The round
-ends at the first assistant completion, no matter whether it is text or a
-`finish_reason: "tool_calls"`. No single connection spans the turn — during
-E2B execution the chat connection is closed, which is what keeps long agent
-turns off the duration cap that cut them. Usage is summed across rounds into
-the final message. Rounds are unlimited by default (Libre's
+single round through the AI SDK v7 OpenRouter provider
+(`@openrouter/ai-sdk-provider`, against `https://ai.hackclub.com/proxy/v1`) and
+emits the upstream deltas in the wire-shape the client already parses
+(`content`, `thinking` from `delta.reasoning`/`reasoning_details`,
+`tool_calls`), and tool execution itself happens on the client via the
+on-demand endpoints (`/api/sandbox` for E2B, `/api/tools` for search/calculator
+— keys stay server-side). The round ends at the first assistant completion, no
+matter whether it is text or a tool call. No single connection spans the turn —
+during E2B execution the chat connection is closed, which is what keeps long
+agent turns off the duration cap that cut them. Usage is summed across rounds
+into the final message. Rounds are unlimited by default (Libre's
 `tool_max_iterations` pattern).
 
 ### Continue, don't regenerate (finding 17)

@@ -5,6 +5,7 @@ import {
   isThinkingLevel,
   isThinkingOn,
   reasoningParamsFor,
+  reasoningSettingsFor,
   resolveModelReasoning,
   resolveThinkingLevel,
   THINKING_EFFORTS,
@@ -257,6 +258,26 @@ describe("reasoningParamsFor", () => {
     );
     expect(reasoningParamsFor(undefined)).toEqual(
       reasoningParamsFor(DEFAULT_THINKING_LEVEL),
+    );
+  });
+});
+
+describe("reasoningSettingsFor", () => {
+  it("uses the same ladder with the camelCase model-setting names", () => {
+    expect(reasoningSettingsFor("medium")).toEqual({
+      includeReasoning: true,
+      reasoning: { effort: "medium", exclude: false },
+    });
+    expect(reasoningSettingsFor("off")).toEqual({
+      includeReasoning: false,
+      reasoning: { enabled: false, exclude: true },
+    });
+    expect(reasoningSettingsFor("on")).toEqual({
+      includeReasoning: true,
+      reasoning: { enabled: true, exclude: false },
+    });
+    expect(reasoningSettingsFor("galaxy-brain")).toEqual(
+      reasoningSettingsFor(DEFAULT_THINKING_LEVEL),
     );
   });
 });

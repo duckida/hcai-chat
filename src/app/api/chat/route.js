@@ -1,4 +1,5 @@
-import OpenAI from "openai";
+import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import { generateText, jsonSchema, streamText } from "ai";
 import {
   ARTIFACT_AGENT_MODE_INSTRUCTIONS,
   ARTIFACT_INSTRUCTIONS,
@@ -10,7 +11,7 @@ import { getMessageText, sanitizeMessages } from "@/lib/messages";
 import { calcApiCost, getModelPricingMap } from "@/lib/model-pricing";
 import { isValidOpenRouterProviderSlug } from "@/lib/openrouter-provider";
 import {
-  reasoningParamsFor,
+  reasoningSettingsFor,
   resolveModelReasoning,
   resolveThinkingLevel,
 } from "@/lib/thinking";
@@ -32,126 +33,170 @@ IMPORTANT RULES:
 - Install packages with 'npm install <package>' via run_command first, then import them in execute_code.
 - Files the user attaches to their message are copied into /workspace/uploads; the message tells you each file's exact path.`;
 
+const safeJsonParse = (value) => {
+  if (value && typeof value === "object") return value;
+  if (typeof value !== "string" || value === "") return {};
+  try {
+    return JSON.parse(value);
+  } catch {
+    return {};
+  }
+};
+
+const imageMediaType = (url) => {
+  if (typeof url !== "string") return "image/jpeg";
+  const match = url.match(/^data:([^;,]+)/i);
+  return match?.[1] ?? "image/jpeg";
+};
+
 /**
- * The client speaks the OpenAI wire shape for messages and tool specs. The
- * only thing we still own here is: fold `thinking` out of the conversation
- * (it was persisted for the UI, but providers only see the final text),
- * normalize the few attachment shapes the client uses into OpenAI content
- * parts, and bound validate max_tokens.
+ * Normalize the client's attachment part shapes into SDK user content parts.
+ * Images become file parts with an `image/*` media type so the provider emits
+ * `image_url` without going through the SDK's deprecated `image` part.
  */
-function toOpenAiContentParts(content) {
+function toSdkUserContent(content) {
   if (content == null) return "";
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
-  return content
+  const parts = content
     .map((part) => {
       if (!part || typeof part !== "object") return null;
       if (part.type === "text") return { type: "text", text: part.text ?? "" };
       if (part.type === "image") {
         const url = part.image ?? part.url;
         if (!url) return null;
-        return { type: "image_url", image_url: { url } };
+        return {
+          type: "file",
+          data: url,
+          mediaType: part.mediaType ?? imageMediaType(url),
+        };
       }
       if (part.type === "file") {
         const data = part.data ?? part.url;
         if (!data) return null;
         return {
           type: "file",
-          file: {
-            filename: part.filename ?? "attachment",
-            file_data: data,
-          },
+          data,
+          mediaType: part.mediaType || "application/octet-stream",
+          filename: part.filename ?? "attachment",
         };
       }
       return null;
     })
     .filter((p) => p != null);
+  return parts.length > 0 ? parts : "";
 }
 
-const toOpenAiMessage = (msg) => {
+/**
+ * Stamp `format` on text reasoning details the client synthesized. The
+ * OpenRouter provider defaults a missing format to anthropic-claude-v1 and
+ * drops unsigned entries, which also drops the reasoning text via
+ * effectiveReasoning. "unknown" is the provider's own schema value for a
+ * synthesized text detail and keeps both fields on the wire.
+ */
+const normalizeReasoningDetails = (details) => {
+  if (!Array.isArray(details)) return [];
+  return details
+    .filter((detail) => detail && typeof detail === "object")
+    .map((detail) =>
+      detail.type === "reasoning.text" && detail.format == null
+        ? { ...detail, format: "unknown" }
+        : detail,
+    );
+};
+
+/**
+ * The client speaks the OpenAI wire shape for messages and tool specs. The
+ * only thing we still own here is: fold `thinking` into a reasoning part
+ * alongside the provider-level details channel, normalize the few attachment
+ * shapes the client uses into SDK content parts, and pair tool results with
+ * their tool names.
+ */
+const toSdkMessage = (msg, toolNamesById) => {
   if (!msg || typeof msg !== "object") return null;
   if (msg.role === "system") return null; // hoisted into instructions above
   if (msg.role === "tool") {
-    return {
-      role: "tool",
-      tool_call_id: msg.tool_call_id ?? "",
-      content:
-        typeof msg.content === "string"
-          ? msg.content
-          : getMessageText(msg.content),
-    };
-  }
-  if (msg.role === "assistant") {
-    const hasToolCalls =
-      Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0;
-    const contentText =
+    const content =
       typeof msg.content === "string"
         ? msg.content
         : getMessageText(msg.content);
-    const hasReasoningDetails =
-      Array.isArray(msg.reasoning_details) && msg.reasoning_details.length > 0;
+    const toolName =
+      msg.tool_name ??
+      msg.name ??
+      toolNamesById.get(msg.tool_call_id) ??
+      "tool";
     return {
-      role: "assistant",
-      content: contentText && contentText.trim() !== "" ? contentText : null,
-      ...(hasToolCalls ? { tool_calls: msg.tool_calls } : {}),
-      // Continuations send the interrupted partial back with its reasoning
-      // attached so the model resumes from where its thinking stopped rather
-      // than restarting it.
-      ...(hasReasoningDetails
-        ? { reasoning_details: msg.reasoning_details }
-        : {}),
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: msg.tool_call_id ?? "",
+          toolName,
+          output: { type: "text", value: content },
+        },
+      ],
     };
   }
+  if (msg.role === "assistant") {
+    const thinking =
+      typeof msg.thinking === "string" && msg.thinking.length > 0
+        ? msg.thinking
+        : "";
+    const text =
+      typeof msg.content === "string"
+        ? msg.content
+        : getMessageText(msg.content);
+    const toolCalls = Array.isArray(msg.tool_calls)
+      ? msg.tool_calls
+          .filter((call) => call?.id && call?.function?.name)
+          .map((call) => {
+            toolNamesById.set(call.id, call.function.name);
+            return {
+              type: "tool-call",
+              toolCallId: call.id,
+              toolName: call.function.name,
+              input: safeJsonParse(call.function.arguments),
+            };
+          })
+      : [];
+    const reasoningDetails = normalizeReasoningDetails(msg.reasoning_details);
+    const contentParts = [
+      ...(thinking ? [{ type: "reasoning", text: thinking }] : []),
+      ...(text && text.trim() !== "" ? [{ type: "text", text }] : []),
+      ...toolCalls,
+    ];
+    const message = {
+      role: "assistant",
+      content: contentParts.length > 0 ? contentParts : "",
+    };
+    if (reasoningDetails.length > 0) {
+      message.providerOptions = {
+        openrouter: { reasoning_details: reasoningDetails },
+      };
+    }
+    return message;
+  }
   // user
-  const rawContent = msg.content;
   return {
     role: "user",
-    content: toOpenAiContentParts(rawContent),
+    content: toSdkUserContent(msg.content),
   };
 };
 
-const toOpenAiTools = (clientTools) => {
+const toSdkTools = (clientTools) => {
   if (!Array.isArray(clientTools)) return undefined;
-  const tools = clientTools
+  const entries = clientTools
     .filter((t) => t?.type === "function" && t.function?.name)
-    .map((t) => ({
-      type: "function",
-      function: {
-        name: t.function.name,
+    .map((t) => [
+      t.function.name,
+      {
         description: t.function.description ?? "",
-        parameters: t.function.parameters ?? { type: "object" },
+        inputSchema: jsonSchema(t.function.parameters ?? { type: "object" }),
+        // No `execute`: the client runs every tool. With no execute the SDK
+        // stops after the tool call, which is the one-round-per-request model.
       },
-    }));
-  return tools.length > 0 ? tools : undefined;
-};
-
-const THINKING_DELTA_KEYS = (delta) => {
-  if (!delta || typeof delta !== "object") return "";
-  if (typeof delta.reasoning === "string" && delta.reasoning.length > 0) {
-    return delta.reasoning;
-  }
-  if (
-    typeof delta.reasoning_content === "string" &&
-    delta.reasoning_content.length > 0
-  ) {
-    return delta.reasoning_content;
-  }
-  if (
-    Array.isArray(delta.reasoning_details) &&
-    delta.reasoning_details.length > 0
-  ) {
-    return delta.reasoning_details
-      .filter(
-        (d) =>
-          d &&
-          typeof d === "object" &&
-          d.type === "reasoning.text" &&
-          typeof d.text === "string",
-      )
-      .map((d) => d.text)
-      .join("");
-  }
-  return "";
+    ]);
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 };
 
 export async function POST(req) {
@@ -234,9 +279,10 @@ export async function POST(req) {
       systemPrompt += `\n\n${systemInstructions.join("\n\n")}`;
     }
 
+    const toolNamesById = new Map();
     const wireMessages = sanitizedMessages
       .filter((msg) => msg.role !== "system")
-      .map(toOpenAiMessage)
+      .map((msg) => toSdkMessage(msg, toolNamesById))
       .filter((m) => m != null);
 
     if (artifacts) {
@@ -265,45 +311,47 @@ export async function POST(req) {
       }
     }
 
-    const openAiTools = toOpenAiTools(clientTools);
+    const sdkTools = toSdkTools(clientTools);
 
-    const completionParams = {
-      model,
-      messages: [{ role: "system", content: systemPrompt }, ...wireMessages],
-      ...(openAiTools ? { tools: openAiTools, tool_choice: "auto" } : {}),
-      ...(max_tokens ? { max_tokens } : {}),
+    const openrouter = createOpenRouter({
+      apiKey,
+      baseURL: "https://ai.hackclub.com/proxy/v1",
+      // The provider only sends stream_options.include_usage in strict mode;
+      // in its default "compatible" mode the usage frame disappears and every
+      // metric goes silently blank. Not a style preference.
+      compatibility: "strict",
+    });
+
+    // Reasoning and provider routing go on the model object: the provider
+    // translates model settings to wire snake_case, while call-level
+    // providerOptions are spread raw (so includeReasoning would stay camelCase
+    // and be ignored).
+    const sdkModel = openrouter.chat(model, {
       ...(providerSlug
         ? { provider: { only: [providerSlug.trim().toLowerCase()] } }
         : {}),
-      // Same OpenRouter reasoning/usage opt-ins the AI SDK provider turned
-      // providerOptions into wire fields: spread straight into the body. The
-      // client sends a level, not a boolean — OpenRouter translates `effort`
-      // into whichever control the selected provider actually takes.
-      //
-      // Resolve again here for the router that cannot be switched off: a stale
-      // client, or a caller that sends no model capability with its level
-      // (title generation), would otherwise put `enabled: false` on a request
-      // the endpoint rejects.
-      ...reasoningParamsFor(
+      ...reasoningSettingsFor(
         resolveThinkingLevel(thinkingLevel, resolveModelReasoning(model)),
       ),
-    };
-
-    const client = new OpenAI({
-      apiKey,
-      baseURL: "https://ai.hackclub.com/proxy/v1",
     });
 
     if (stream === false) {
-      const result = await client.chat.completions.create({
-        ...completionParams,
-        stream: false,
+      const result = await generateText({
+        model: sdkModel,
+        instructions: systemPrompt,
+        messages: wireMessages,
+        ...(sdkTools ? { tools: sdkTools, toolChoice: "auto" } : {}),
+        ...(max_tokens ? { maxOutputTokens: max_tokens } : {}),
+        // The server is transport, not policy: the client's replay/continue
+        // logic is the only retry authority. The SDK default of 2 would
+        // re-issue billed requests behind its back and race the client's own
+        // stall budget.
+        maxRetries: 0,
       });
 
-      const choice = result.choices?.[0];
       return Response.json({
-        text: choice?.message?.content ?? "",
-        finishReason: choice?.finish_reason ?? null,
+        text: result.text ?? "",
+        finishReason: result.rawFinishReason ?? result.finishReason ?? null,
       });
     }
 
@@ -331,51 +379,14 @@ export async function POST(req) {
         let generationStartAt = null;
         let lastOutputAt = null;
         let finishReason = null;
+        let rawFinishReason = null;
         let usageObj = null;
+        let openrouterUsageMetadata = null;
+        let sentError = false;
 
-        try {
-          const stream = await client.chat.completions.create({
-            ...completionParams,
-            stream: true,
-            stream_options: { include_usage: true },
-          });
-
-          for await (const chunk of stream) {
-            const choice = chunk.choices?.[0];
-            if (chunk.usage) usageObj = chunk.usage;
-            if (choice?.finish_reason != null)
-              finishReason = choice.finish_reason;
-
-            const delta = choice?.delta;
-            if (!delta) continue;
-
-            const text = typeof delta.content === "string" ? delta.content : "";
-            if (text && text.length > 0) {
-              if (generationStartAt == null) generationStartAt = Date.now();
-              lastOutputAt = Date.now();
-              firstOutputAt ??= Date.now();
-              send({ choices: [{ delta: { content: text } }] });
-            }
-
-            const thinking = THINKING_DELTA_KEYS(delta);
-            if (thinking) {
-              if (generationStartAt == null) generationStartAt = Date.now();
-              lastOutputAt = Date.now();
-              firstOutputAt ??= Date.now();
-              send({ choices: [{ delta: { thinking } }] });
-            }
-
-            if (
-              Array.isArray(delta.tool_calls) &&
-              delta.tool_calls.length > 0
-            ) {
-              if (generationStartAt == null) generationStartAt = Date.now();
-              lastOutputAt = Date.now();
-              firstOutputAt ??= Date.now();
-              send({ choices: [{ delta: { tool_calls: delta.tool_calls } }] });
-            }
-          }
-        } catch (error) {
+        const reportStreamError = (error) => {
+          if (sentError) return;
+          sentError = true;
           console.error(`[stream] model=${model}:`, error);
           send({
             type: "error",
@@ -384,97 +395,290 @@ export async function POST(req) {
                 ? error.message
                 : "Stream error",
           });
+        };
+
+        try {
+          const result = streamText({
+            model: sdkModel,
+            instructions: systemPrompt,
+            messages: wireMessages,
+            ...(sdkTools ? { tools: sdkTools, toolChoice: "auto" } : {}),
+            ...(max_tokens ? { maxOutputTokens: max_tokens } : {}),
+            maxRetries: 0,
+            onError: ({ error }) => {
+              reportStreamError(error);
+            },
+          });
+
+          const touchOutput = () => {
+            const timestamp = Date.now();
+            if (generationStartAt == null) generationStartAt = timestamp;
+            lastOutputAt = timestamp;
+            firstOutputAt ??= timestamp;
+          };
+
+          const toolIndexById = new Map();
+          const toolStartedIds = new Set();
+          const toolDeltaIds = new Set();
+          const unsupportedToolIds = new Set();
+          let nextToolIndex = 0;
+          const toolIndexFor = (id) => {
+            if (!toolIndexById.has(id)) {
+              toolIndexById.set(id, nextToolIndex++);
+            }
+            return toolIndexById.get(id);
+          };
+
+          for await (const part of result.stream) {
+            switch (part.type) {
+              case "text-delta": {
+                if (part.text) {
+                  touchOutput();
+                  send({ choices: [{ delta: { content: part.text } }] });
+                }
+                break;
+              }
+              case "reasoning-delta": {
+                if (part.text) {
+                  touchOutput();
+                  send({ choices: [{ delta: { thinking: part.text } }] });
+                }
+                break;
+              }
+              case "tool-input-start": {
+                // The client accumulator builds a JSON arguments string and
+                // the executor parses it. Raw text tool input has no wire
+                // representation here; fail loudly instead of passing it on.
+                if (part.inputEncoding === "text") {
+                  unsupportedToolIds.add(part.id);
+                  reportStreamError(
+                    new Error(
+                      `Unsupported non-JSON tool input for ${part.toolName}`,
+                    ),
+                  );
+                  break;
+                }
+                toolStartedIds.add(part.id);
+                const index = toolIndexFor(part.id);
+                touchOutput();
+                send({
+                  choices: [
+                    {
+                      delta: {
+                        tool_calls: [
+                          {
+                            index,
+                            id: part.id,
+                            type: "function",
+                            function: { name: part.toolName, arguments: "" },
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                });
+                break;
+              }
+              case "tool-input-delta": {
+                if (unsupportedToolIds.has(part.id) || !part.delta) break;
+                toolDeltaIds.add(part.id);
+                const index = toolIndexFor(part.id);
+                touchOutput();
+                send({
+                  choices: [
+                    {
+                      delta: {
+                        tool_calls: [
+                          { index, function: { arguments: part.delta } },
+                        ],
+                      },
+                    },
+                  ],
+                });
+                break;
+              }
+              case "tool-call": {
+                // Never forward the assembled input when deltas were streamed
+                // (it would duplicate). If the provider sent the call in one
+                // piece, emit the assembled JSON as the single argument frame.
+                if (
+                  unsupportedToolIds.has(part.toolCallId) ||
+                  toolDeltaIds.has(part.toolCallId)
+                ) {
+                  break;
+                }
+                const index = toolIndexFor(part.toolCallId);
+                if (!toolStartedIds.has(part.toolCallId)) {
+                  toolStartedIds.add(part.toolCallId);
+                  touchOutput();
+                  send({
+                    choices: [
+                      {
+                        delta: {
+                          tool_calls: [
+                            {
+                              index,
+                              id: part.toolCallId,
+                              type: "function",
+                              function: { name: part.toolName, arguments: "" },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  });
+                }
+                touchOutput();
+                send({
+                  choices: [
+                    {
+                      delta: {
+                        tool_calls: [
+                          {
+                            index,
+                            function: {
+                              arguments: JSON.stringify(part.input ?? {}),
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                });
+                break;
+              }
+              case "finish-step": {
+                finishReason = part.finishReason ?? null;
+                rawFinishReason = part.rawFinishReason ?? null;
+                usageObj = part.usage ?? null;
+                openrouterUsageMetadata =
+                  part.providerMetadata?.openrouter?.usage ?? null;
+                break;
+              }
+              case "finish": {
+                finishReason = part.finishReason ?? finishReason;
+                rawFinishReason = part.rawFinishReason ?? rawFinishReason;
+                break;
+              }
+              case "error": {
+                reportStreamError(part.error);
+                break;
+              }
+              default:
+                // start/start-step/text-start/text-end/reasoning-start/
+                // reasoning-end/tool-input-end/ping/source/file/custom carry
+                // nothing this wire shape forwards.
+                break;
+            }
+          }
+
+          // rawFinishReason, never finishReason: "other" is also the fallback
+          // for a reason the SDK does not recognise, which is a completion.
+          // Only an absent raw reason proves the upstream never said how it
+          // ended — and the provider rewrites such a stream to "tool-calls"
+          // when it carried tool calls, so the unified enum cannot answer this
+          // question at all. Read it in the same try as the loop: it rejects
+          // when the stream aborted or produced no output, and an error part
+          // has already told the client this turn failed.
+          if (!sentError) {
+            rawFinishReason = await result.rawFinishReason;
+          }
+        } catch (error) {
+          reportStreamError(error);
+        }
+
+        try {
+          const endTime = Date.now();
+          const totalDuration = (endTime - startedAt) / 1000;
+          const generationDurationMs =
+            generationStartAt != null && lastOutputAt != null
+              ? Math.max(lastOutputAt - generationStartAt, 0)
+              : 0;
+          const generationDuration = generationDurationMs / 1000;
+          const inputTokens =
+            typeof usageObj?.inputTokens === "number"
+              ? usageObj.inputTokens
+              : 0;
+          const outputTokens =
+            typeof usageObj?.outputTokens === "number"
+              ? usageObj.outputTokens
+              : 0;
+          const usageReported = usageObj?.raw != null;
+
+          console.log(
+            `[stream end] model=${model} finishReason=${finishReason ?? "none"} rawFinishReason=${rawFinishReason ?? "none"} durationMs=${Math.round(totalDuration * 1000)} usage=${usageReported ? "yes" : "no"}`,
+          );
+
+          // A usage frame is only worth sending when the provider actually
+          // reported usage. Filling the gaps with zeros used to render as
+          // "0 tokens / Free" and, worse, snapped the client's context ring to
+          // zero — fabricated numbers read as facts.
+          if (!sentError && usageReported) {
+            const cost =
+              typeof openrouterUsageMetadata?.cost === "number"
+                ? openrouterUsageMetadata.cost
+                : null;
+            let finalCost = cost;
+            let costSource = cost == null ? null : "openrouter";
+            if (finalCost == null) {
+              const pricingMap = await getModelPricingMap();
+              const pricing = pricingMap[model];
+              if (pricing) {
+                finalCost = calcApiCost(pricing, inputTokens, outputTokens);
+                // Catalog price × native counts: the best figure available
+                // when the route reported no billed cost, but not what was
+                // charged.
+                if (finalCost != null) costSource = "catalog";
+              }
+            }
+            send({
+              type: "usage",
+              usage: {
+                model,
+                inputTokens,
+                outputTokens,
+                cachedTokens: usageObj.inputTokenDetails?.cacheReadTokens ?? 0,
+                reasoningTokens:
+                  usageObj.outputTokenDetails?.reasoningTokens ?? 0,
+                totalTokens: usageObj.totalTokens ?? inputTokens + outputTokens,
+                duration: totalDuration,
+                generationDuration,
+                // OpenRouter's throughput definition is completion tokens ÷
+                // the whole generation window, TTFT included. Timing from the
+                // first forwarded delta instead measured our own hop and
+                // reported a speed the model never ran at.
+                tokensPerSecond:
+                  totalDuration > 0 && outputTokens > 0
+                    ? Math.round((outputTokens / totalDuration) * 100) / 100
+                    : null,
+                ...(firstOutputAt != null
+                  ? { timeToFirstOutputMs: firstOutputAt - startedAt }
+                  : {}),
+                cost: finalCost,
+                costSource,
+              },
+            });
+          }
+
+          if (sentError) {
+            // An error frame already told the client this turn failed; no
+            // trailing [DONE].
+          } else if (rawFinishReason == null) {
+            // Upstream closed without ever stating a finish reason: a cut, not
+            // a completion. Trace, then close markerless so the client
+            // continue-logic owns the retry semantics guaranteed by finding 17.
+            console.warn(
+              `[stream end] no finish_reason after ${Math.round(totalDuration * 1000)}ms — closing markerless so the client continues`,
+            );
+          } else {
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+          }
+        } finally {
           clearInterval(keepalive);
           try {
             controller.close();
           } catch {}
-          return;
         }
-
-        const endTime = Date.now();
-        const totalDuration = (endTime - startedAt) / 1000;
-        const generationDurationMs =
-          generationStartAt != null && lastOutputAt != null
-            ? Math.max(lastOutputAt - generationStartAt, 0)
-            : 0;
-        const generationDuration = generationDurationMs / 1000;
-        const outputTokens =
-          typeof usageObj?.completion_tokens === "number"
-            ? usageObj.completion_tokens
-            : 0;
-
-        console.log(
-          `[stream end] model=${model} finishReason=${finishReason ?? "none"} durationMs=${Math.round(totalDuration * 1000)} usage=${usageObj ? "yes" : "no"}`,
-        );
-
-        // A usage frame is only worth sending when the provider actually
-        // reported usage. Filling the gaps with zeros used to render as
-        // "0 tokens / Free" and, worse, snapped the client's context ring to
-        // zero — fabricated numbers read as facts.
-        if (usageObj) {
-          const cost = typeof usageObj.cost === "number" ? usageObj.cost : null;
-          let finalCost = cost;
-          let costSource = cost == null ? null : "openrouter";
-          if (finalCost == null) {
-            const pricingMap = await getModelPricingMap();
-            const pricing = pricingMap[model];
-            if (pricing) {
-              finalCost = calcApiCost(
-                pricing,
-                usageObj.prompt_tokens ?? 0,
-                outputTokens,
-              );
-              // Catalog price × native counts: the best figure available when
-              // the route reported no billed cost, but not what was charged.
-              if (finalCost != null) costSource = "catalog";
-            }
-          }
-          send({
-            type: "usage",
-            usage: {
-              model,
-              inputTokens: usageObj.prompt_tokens ?? 0,
-              outputTokens,
-              cachedTokens: usageObj.prompt_tokens_details?.cached_tokens ?? 0,
-              reasoningTokens:
-                usageObj.completion_tokens_details?.reasoning_tokens ?? 0,
-              totalTokens:
-                usageObj.total_tokens ??
-                (usageObj.prompt_tokens ?? 0) +
-                  (usageObj.completion_tokens ?? 0),
-              duration: totalDuration,
-              generationDuration,
-              // OpenRouter's throughput definition is completion tokens ÷
-              // the whole generation window, TTFT included. Timing from the
-              // first forwarded delta instead measured our own hop and
-              // reported a speed the model never ran at.
-              tokensPerSecond:
-                totalDuration > 0 && outputTokens > 0
-                  ? Math.round((outputTokens / totalDuration) * 100) / 100
-                  : null,
-              ...(firstOutputAt != null
-                ? { timeToFirstOutputMs: firstOutputAt - startedAt }
-                : {}),
-              cost: finalCost,
-              costSource,
-            },
-          });
-        }
-
-        if (finishReason == null) {
-          // Upstream closed without ever stating a finish reason: a cut, not
-          // a completion. Trace, then close markerless so the client
-          // continue-logic owns the retry semantics guaranteed by finding 17.
-          console.warn(
-            `[stream end] no finish_reason after ${Math.round(totalDuration * 1000)}ms — closing markerless so the client continues`,
-          );
-        } else {
-          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-        }
-        clearInterval(keepalive);
-        try {
-          controller.close();
-        } catch {}
       },
     });
 

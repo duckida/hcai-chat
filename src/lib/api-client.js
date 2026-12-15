@@ -658,7 +658,16 @@ async function continuePartial(body, model, handlers, mirror) {
                 ? {
                     thinking: thinkingPartial,
                     reasoning_details: [
-                      { type: "reasoning.text", text: thinkingPartial },
+                      {
+                        type: "reasoning.text",
+                        text: thinkingPartial,
+                        // The OpenRouter provider defaults a missing format
+                        // to anthropic-claude-v1 and drops unsigned entries,
+                        // taking the reasoning with them. "unknown" is the
+                        // provider's own schema value for a synthesized text
+                        // detail; without it the continue turn arrives empty.
+                        format: "unknown",
+                      },
                     ],
                   }
                 : {}),

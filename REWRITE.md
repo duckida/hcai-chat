@@ -43,7 +43,12 @@ in the thread (`hasRenderableContent` filters `role:"tool"`), so the merge is
 cosmetic-free. Usage is summed across rounds into the final message. Unlimited
 rounds by default (Libre's `tool_max_iterations` pattern).
 
-**C3 — landed:** route.js moved from the AI SDK provider
+**C3 — landed, then superseded:** route.js briefly moved to the official OpenAI
+client (`openai` npm package), then migrated back to the AI SDK v7 stack
+(`ai@7.1.5` + `@openrouter/ai-sdk-provider@3.1.0`) per `REFACTOR-PLAN.md`;
+`openai` is removed. The route is still a single round per request and keeps
+the same client-visible wire shape. The earlier description of the C3 move
+reads: route.js moved from the AI SDK provider
 (`@openrouter/ai-sdk-provider` + `streamText`/`generateText` + stopWhen) to the
 official OpenAI client (`openai` npm package) as a directly awaited
 `client.chat.completions.create` round. The route is now purely transport: it

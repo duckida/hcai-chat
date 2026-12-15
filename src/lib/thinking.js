@@ -229,3 +229,33 @@ export function reasoningParamsFor(value) {
     reasoning: { effort: level, exclude: false },
   };
 }
+
+/**
+ * Provider *model* settings for a control value. Same ladder as
+ * reasoningParamsFor, different destination: the OpenRouter provider's model
+ * settings are the only path that translates camelCase to the wire's
+ * snake_case. Call-level providerOptions are spread raw, so they would send
+ * `includeReasoning` (which OpenRouter ignores) instead of `include_reasoning`.
+ *
+ * Leave `max` in the effort ladder: the provider forwards `settings.reasoning`
+ * unvalidated even though its TypeScript union stops at `xhigh`.
+ */
+export function reasoningSettingsFor(value) {
+  const level = isThinkingLevel(value) ? value : DEFAULT_THINKING_LEVEL;
+  if (level === THINKING_OFF) {
+    return {
+      includeReasoning: false,
+      reasoning: { enabled: false, exclude: true },
+    };
+  }
+  if (level === THINKING_ON) {
+    return {
+      includeReasoning: true,
+      reasoning: { enabled: true, exclude: false },
+    };
+  }
+  return {
+    includeReasoning: true,
+    reasoning: { effort: level, exclude: false },
+  };
+}

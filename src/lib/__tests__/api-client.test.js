@@ -870,7 +870,7 @@ describe("streamChatCompletion", () => {
     // no previous content — the "I have no actual previous content" reply.
     expect(continueBody.messages[1].thinking).toBe("hmm");
     expect(continueBody.messages[1].reasoning_details).toEqual([
-      { type: "reasoning.text", text: "hmm" },
+      { type: "reasoning.text", text: "hmm", format: "unknown" },
     ]);
     expect(continueBody.messages[2].role).toBe("user");
     expect(onFallbackStart).not.toHaveBeenCalled();
