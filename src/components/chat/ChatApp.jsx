@@ -65,6 +65,7 @@ export default function ChatApp({
     inlineViewFrequency: settings.inlineViewFrequency,
     inlineViewFormat: settings.inlineViewFormat,
     webSearchEnabled: settings.webSearchEnabled,
+    searchProvider: settings.searchProvider,
     agentModeEnabled: settings.agentModeEnabled,
     maxTokens: settings.maxTokens,
     toolsSupported,
@@ -550,6 +551,8 @@ export default function ChatApp({
         onInlineViewFormatChange={(v) => setSetting("inlineViewFormat", v)}
         animationsEnabled={settings.animationsEnabled}
         onAnimationsEnabledChange={(v) => setSetting("animationsEnabled", v)}
+        searchProvider={settings.searchProvider}
+        onSearchProviderChange={(v) => setSetting("searchProvider", v)}
         maxTokens={settings.maxTokens}
         onMaxTokensChange={(v) => setSetting("maxTokens", v)}
       />

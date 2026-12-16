@@ -90,21 +90,51 @@ describe("SettingsModal", () => {
   });
 
   it("keeps the two key fields separate and disables browser autofill", async () => {
+    const user = userEvent.setup();
     localStorage.setItem("hack_club_ai_key", "sk-hc-one");
     localStorage.setItem("e2b_api_key", "e2b-two");
     renderModal();
 
     const hcai = await screen.findByLabelText(/hcai api key/i);
-    const e2b = screen.getByLabelText(/e2b api key/i);
-
     // Each field reads only its own stored key — they must never merge.
     expect(hcai).toHaveValue("sk-hc-one");
-    expect(e2b).toHaveValue("e2b-two");
 
     // `type=password` + no autocomplete is what makes a password manager fill
     // the same saved credential into both, so both opt out of autofill.
     expect(hcai).toHaveAttribute("autocomplete", "off");
+
+    // The E2B key moved to Integrations; it still reads its own stored key and
+    // still opts out of autofill there.
+    await goToSection(user, "Integrations");
+    // `selector` narrows past the reveal button, whose aria-label ("Show E2B
+    // API key") matches the same text.
+    const e2b = screen.getByLabelText(/e2b api key/i, { selector: "input" });
+    expect(e2b).toHaveValue("e2b-two");
     expect(e2b).toHaveAttribute("autocomplete", "off");
+  });
+
+  it("keeps the E2B key out of the Keys section", async () => {
+    renderModal();
+    await screen.findByLabelText(/hcai api key/i);
+    expect(screen.queryByLabelText(/e2b api key/i)).toBeNull();
+  });
+
+  it("offers the Exa backends with MCP selected by default", async () => {
+    const user = userEvent.setup();
+    const onSearchProviderChange = vi.fn();
+    renderModal({ onSearchProviderChange });
+    await goToSection(user, "Integrations");
+
+    const group = screen.getByRole("radiogroup", { name: /web search/i });
+    expect(within(group).getByRole("radio", { name: /^exa mcp$/i })).toBeChecked();
+    expect(
+      within(group).getByRole("radio", { name: /^exa hack club$/i }),
+    ).not.toBeChecked();
+
+    await user.click(
+      within(group).getByRole("radio", { name: /^exa hack club$/i }),
+    );
+    expect(onSearchProviderChange).toHaveBeenCalledWith("hackclub");
   });
 
   it("shows an error when saving with an empty key", async () => {

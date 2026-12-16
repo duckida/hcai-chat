@@ -341,3 +341,91 @@ describe("getTools", () => {
     expect(names).toContain("web_search");
   });
 });
+
+describe("executeTool web_search backend", () => {
+  const mcpFetch = () =>
+    vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: () => "text/event-stream" },
+      text: async () =>
+        `event: message\ndata: ${JSON.stringify({
+          result: {
+            content: [
+              {
+                type: "text",
+                text: "Title: Docs\nURL: https://example.com/docs\nHighlights: hi",
+              },
+            ],
+          },
+        })}\n\n`,
+    });
+
+  const hackClubFetch = () =>
+    vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: () => "application/json" },
+      text: async () =>
+        JSON.stringify({
+          answer: "proxy answer",
+          citations: [{ url: "https://proxy.example" }],
+        }),
+    });
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("defaults to the Exa MCP backend", async () => {
+    const fetchMock = mcpFetch();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await executeTool("web_search", { query: "q" });
+
+    expect(fetchMock.mock.calls[0][0]).toBe("https://mcp.exa.ai/mcp");
+    expect(result.provider).toBe("mcp");
+    expect(result.answer).toContain("https://example.com/docs");
+    expect(result.citations).toEqual([
+      { title: "Docs", url: "https://example.com/docs" },
+    ]);
+  });
+
+  it("uses the Hack Club proxy when that backend is selected", async () => {
+    const fetchMock = hackClubFetch();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await executeTool(
+      "web_search",
+      { query: "q" },
+      "hc-key",
+      { searchProvider: "hackclub" },
+    );
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "https://ai.hackclub.com/proxy/v1/exa/answer",
+    );
+    expect(result.answer).toBe("proxy answer");
+  });
+
+  it("reads an unknown stored provider back as the MCP default", async () => {
+    const fetchMock = mcpFetch();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await executeTool(
+      "web_search",
+      { query: "q" },
+      null,
+      { searchProvider: "something-else" },
+    );
+
+    expect(fetchMock.mock.calls[0][0]).toBe("https://mcp.exa.ai/mcp");
+    expect(result.provider).toBe("mcp");
+  });
+});

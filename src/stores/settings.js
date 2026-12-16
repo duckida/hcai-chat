@@ -4,6 +4,7 @@ import {
   normalizeInlineViewFormat,
   normalizeInlineViewFrequency,
 } from "@/lib/inline-view-options";
+import { normalizeSearchProvider } from "@/lib/search-providers";
 import {
   getDefaultSetting,
   readSetting,
@@ -89,6 +90,7 @@ export function setSetting(key, value) {
   if (key === "inlineViewFrequency")
     value = normalizeInlineViewFrequency(value);
   if (key === "inlineViewFormat") value = normalizeInlineViewFormat(value);
+  if (key === "searchProvider") value = normalizeSearchProvider(value);
   settingsStore.setState({ [key]: value });
   writeSetting(key, value);
   if (

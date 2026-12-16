@@ -16,6 +16,10 @@ import {
   normalizeInlineViewFormat,
   normalizeInlineViewFrequency,
 } from "@/lib/inline-view-options";
+import {
+  DEFAULT_SEARCH_PROVIDER,
+  normalizeSearchProvider,
+} from "@/lib/search-providers";
 import { DEFAULT_THINKING_LEVEL, isThinkingLevel } from "@/lib/thinking";
 
 const JSON_PARSE = (value) => JSON.parse(value);
@@ -147,6 +151,12 @@ export const SETTINGS = [
     storageKey: "web_search_enabled",
     default: false,
     parse: JSON_PARSE,
+  },
+  {
+    key: "searchProvider",
+    storageKey: "search_provider",
+    default: DEFAULT_SEARCH_PROVIDER,
+    parse: normalizeSearchProvider,
   },
   {
     key: "agentModeEnabled",

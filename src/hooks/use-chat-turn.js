@@ -107,7 +107,7 @@ function sumMetricsFrames(a, b) {
  */
 async function executeClientTool(
   call,
-  { conversationId, e2bApiKey, sandboxId, apiKey },
+  { conversationId, e2bApiKey, sandboxId, apiKey, searchProvider },
 ) {
   let input;
   try {
@@ -166,7 +166,14 @@ async function executeClientTool(
     const res = await fetch("/api/tools", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tool: call.name, parameters: input, apiKey }),
+      body: JSON.stringify({
+        tool: call.name,
+        parameters: input,
+        apiKey,
+        // The route has no access to localStorage; the backend choice has to
+        // ride along with the call it applies to.
+        searchProvider,
+      }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -203,6 +210,7 @@ export function useChatTurn({
   inlineViewFrequency,
   inlineViewFormat,
   webSearchEnabled,
+  searchProvider,
   agentModeEnabled,
   maxTokens,
   toolsSupported,
@@ -939,6 +947,7 @@ export function useChatTurn({
               e2bApiKey,
               sandboxId,
               apiKey: getStoredApiKey(),
+              searchProvider,
             });
 
             if (result.error) {
@@ -1081,6 +1090,7 @@ export function useChatTurn({
       titleGenerationModel,
       toolsSupported,
       webSearchEnabled,
+      searchProvider,
     ],
   );
 

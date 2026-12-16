@@ -27,6 +27,7 @@ describe("persistence contracts", () => {
       "inline_views_enabled",
       "inline_view_format",
       "web_search_enabled",
+      "search_provider",
       "agent_mode_enabled",
       "show_thinking",
       "show_sandbox_code",

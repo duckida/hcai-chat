@@ -9,6 +9,8 @@
  */
 
 import { getStoredApiKey } from "./api-client";
+import { searchWithExaMcp } from "./exa-mcp";
+import { normalizeSearchProvider } from "./search-providers";
 
 /**
  * Tool definitions following standard tool calling format
@@ -35,6 +37,11 @@ export const TOOLS = [
             minimum: 1,
             maximum: 10,
             default: 5,
+          },
+          objective: {
+            type: "string",
+            description:
+              "Optional goal for the search: which pages should rank first, and which specific facts or figures to pull from them. Used by the Exa MCP backend; the Hack Club endpoint ignores it.",
           },
         },
         required: ["query"],
@@ -446,9 +453,18 @@ export function executeJavascriptCalculator(expression) {
  * Execute a specific tool by name
  * @param {string} toolName - Name of the tool to execute
  * @param {object} params - Parameters passed to the tool
+ * @param {string} apiKey - The user's Hack Club key (sent from the client)
+ * @param {object} options - `searchProvider` picks the Exa backend. It has to
+ *   travel with the request: settings live in the browser's localStorage, and
+ *   this runs on the server.
  * @returns {Promise<object>} Execution result or error object
  */
-export async function executeTool(toolName, params, apiKey = null) {
+export async function executeTool(
+  toolName,
+  params,
+  apiKey = null,
+  options = {},
+) {
   // Validate tool exists
   const tool = TOOLS.find((t) => t.function.name === toolName);
   if (!tool) {
@@ -459,8 +475,16 @@ export async function executeTool(toolName, params, apiKey = null) {
 
   try {
     switch (toolName) {
-      case "web_search":
+      case "web_search": {
+        // The client's value is untrusted, so it is normalized here rather
+        // than at the route: an unknown provider would otherwise silently
+        // reach a branch that cannot run it.
+        const provider = normalizeSearchProvider(options.searchProvider);
+        if (provider === "mcp") {
+          return await searchWithExaMcp(params);
+        }
         return await executeWebSearch(params.query, params.numResults, apiKey);
+      }
 
       case "javascript_calculator":
         return executeJavascriptCalculator(params.expression);

@@ -1,11 +1,17 @@
-import { Brain, Cloud, Key, Palette } from "lucide-react";
+import { Brain, Cloud, Key, Palette, Plug } from "lucide-react";
 
 export const SECTIONS = [
   {
     id: "keys",
     label: "Keys",
-    description: "HCAI and E2B keys",
+    description: "HCAI API key",
     icon: Key,
+  },
+  {
+    id: "integrations",
+    label: "Integrations",
+    description: "E2B & web search",
+    icon: Plug,
   },
   {
     id: "sandbox",

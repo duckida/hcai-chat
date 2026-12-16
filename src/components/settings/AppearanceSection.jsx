@@ -12,6 +12,7 @@ import {
 import {
   SectionHeading,
   SectionLabel,
+  SegmentedChoice,
   SwitchRow,
 } from "@/components/settings/chrome";
 import {
@@ -69,59 +70,6 @@ function DarkModeSelector() {
           </label>
         );
       })}
-    </div>
-  );
-}
-
-function SegmentedChoice({
-  name,
-  label,
-  description,
-  options,
-  value,
-  onChange,
-}) {
-  const selected = options.find((option) => option.value === value);
-  return (
-    <div className="space-y-2">
-      <SectionLabel id={`${name}-label`} description={description}>
-        {label}
-      </SectionLabel>
-      <div
-        role="radiogroup"
-        aria-labelledby={`${name}-label`}
-        className="flex items-center gap-1 rounded-xl border border-border bg-muted p-1"
-      >
-        {options.map((option) => {
-          const active = value === option.value;
-          return (
-            <label
-              key={option.value}
-              className={cn(
-                "flex h-9 flex-1 cursor-pointer select-none items-center justify-center rounded-lg px-2 text-[12px] font-semibold transition-all",
-                active
-                  ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <input
-                type="radio"
-                name={name}
-                value={option.value}
-                checked={active}
-                onChange={() => onChange?.(option.value)}
-                className="sr-only"
-              />
-              <span>{option.label}</span>
-            </label>
-          );
-        })}
-      </div>
-      {selected?.description && (
-        <p className="pl-1 text-xs leading-relaxed text-muted-foreground">
-          {selected.description}
-        </p>
-      )}
     </div>
   );
 }

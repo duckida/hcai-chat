@@ -30,6 +30,7 @@ describe("settings registry", () => {
       "inlineViewFrequency",
       "inlineViewFormat",
       "webSearchEnabled",
+      "searchProvider",
       "agentModeEnabled",
       "showThinking",
       "showSandboxCode",
@@ -54,6 +55,7 @@ describe("settings registry", () => {
     expect(getDefaultSetting("inlineViewFrequency")).toBe("sometimes");
     expect(getDefaultSetting("inlineViewFormat")).toBe("description");
     expect(getDefaultSetting("webSearchEnabled")).toBe(false);
+    expect(getDefaultSetting("searchProvider")).toBe("mcp");
     expect(getDefaultSetting("agentModeEnabled")).toBe(false);
     expect(getDefaultSetting("showThinking")).toBe(false);
     expect(getDefaultSetting("showSandboxCode")).toBe(true);
@@ -179,5 +181,18 @@ describe("settings registry", () => {
 
     localStorage.setItem("inline_view_format", "teapot");
     expect(readSetting("inlineViewFormat")).toBe("description");
+  });
+
+  it("defaults the search backend to Exa MCP and round-trips the choice", () => {
+    expect(readSetting("searchProvider")).toBe("mcp");
+
+    writeSetting("searchProvider", "hackclub");
+    expect(localStorage.getItem("search_provider")).toBe("hackclub");
+    expect(readSetting("searchProvider")).toBe("hackclub");
+
+    // A stored value no build knows reads back as the default backend rather
+    // than an id the executor cannot run.
+    localStorage.setItem("search_provider", "some-other-exa");
+    expect(readSetting("searchProvider")).toBe("mcp");
   });
 });

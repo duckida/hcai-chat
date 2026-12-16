@@ -10,10 +10,6 @@ export default function KeysSection({
   error,
   showKey,
   onToggleShowKey,
-  e2bApiKey,
-  onE2bApiKeyChange,
-  showE2bKey,
-  onToggleShowE2bKey,
 }) {
   return (
     <div className="space-y-6">
@@ -45,20 +41,6 @@ export default function KeysSection({
             {error}
           </p>
         )}
-      </div>
-
-      <div className="space-y-3">
-        <SectionLabel htmlFor="e2bApiKey">E2B API Key (optional)</SectionLabel>
-        <KeyInput
-          id="e2bApiKey"
-          type={showE2bKey ? "text" : "password"}
-          value={e2bApiKey}
-          onChange={(e) => onE2bApiKeyChange(e.target.value)}
-          placeholder="e2b_..."
-          autoComplete="off"
-          showValue={showE2bKey}
-          onToggleShow={onToggleShowE2bKey}
-        />
       </div>
     </div>
   );

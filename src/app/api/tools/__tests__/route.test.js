@@ -87,6 +87,46 @@ describe("/api/tools POST", () => {
     expect(data.sources).toEqual([{ url: "https://b" }]);
   });
 
+  it("passes the selected search backend to the executor", async () => {
+    executeTool.mockResolvedValue({
+      answer: "found it",
+      citations: [],
+      provider: "mcp",
+      success: true,
+    });
+    await POST(
+      makeReq({
+        tool: "web_search",
+        parameters: { query: "x" },
+        apiKey: "k",
+        searchProvider: "hackclub",
+      }),
+    );
+
+    // The route carries the preference through untouched; validation happens in
+    // the executor, which is the only place that acts on it.
+    expect(executeTool).toHaveBeenCalledWith(
+      "web_search",
+      { query: "x" },
+      "k",
+      { searchProvider: "hackclub" },
+    );
+  });
+
+  it("reports which backend answered in the metadata", async () => {
+    executeTool.mockResolvedValue({
+      answer: "found it",
+      citations: [],
+      provider: "mcp",
+      success: true,
+    });
+    const res = await POST(
+      makeReq({ tool: "web_search", parameters: {}, apiKey: "k" }),
+    );
+    const data = await res.json();
+    expect(data.metadata.provider).toBe("mcp");
+  });
+
   it("returns 500 with the error message on failure", async () => {
     executeTool.mockRejectedValue(new Error("Tool failed"));
     const res = await POST(

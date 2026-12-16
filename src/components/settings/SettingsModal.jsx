@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from "@/components/primitives/dialog";
 import AppearanceSection from "@/components/settings/AppearanceSection";
+import IntegrationsSection from "@/components/settings/IntegrationsSection";
 import KeysSection from "@/components/settings/KeysSection";
 import ModelsSection from "@/components/settings/ModelsSection";
 import SandboxSection from "@/components/settings/SandboxSection";
@@ -50,6 +51,8 @@ export default function SettingsModal({
   onAnimationsEnabledChange,
   maxTokens = 32000,
   onMaxTokensChange,
+  searchProvider = "mcp",
+  onSearchProviderChange,
 }) {
   const [apiKey, setApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
@@ -97,7 +100,7 @@ export default function SettingsModal({
       className="h-[min(90dvh,44rem)] w-[calc(100vw-2rem)] max-w-none bg-background border-border rounded-3xl shadow-2xl p-0 overflow-hidden sm:max-w-2xl"
     >
       <DialogDescription className="sr-only">
-        Configure your keys, models, sandbox, and appearance.
+        Configure your keys, integrations, models, sandbox, and appearance.
       </DialogDescription>
       <div className="flex h-full min-h-0 min-w-0 flex-col">
         <div className="px-6 pb-4 pt-6 sm:px-8">
@@ -123,10 +126,17 @@ export default function SettingsModal({
                 error={error}
                 showKey={showKey}
                 onToggleShowKey={() => setShowKey((prev) => !prev)}
+              />
+            )}
+
+            {activeSection === "integrations" && (
+              <IntegrationsSection
                 e2bApiKey={e2bApiKey}
                 onE2bApiKeyChange={setE2bApiKey}
                 showE2bKey={showE2bKey}
                 onToggleShowE2bKey={() => setShowE2bKey((prev) => !prev)}
+                searchProvider={searchProvider}
+                onSearchProviderChange={onSearchProviderChange}
               />
             )}
 

@@ -6,7 +6,12 @@ import { executeTool, getTools } from "@/lib/tools";
 export async function POST(req) {
   let tool = null;
   try {
-    const { tool: toolName, parameters, apiKey } = await req.json();
+    const {
+      tool: toolName,
+      parameters,
+      apiKey,
+      searchProvider,
+    } = await req.json();
     tool = toolName; // Store for error reporting
 
     if (!tool || !parameters) {
@@ -24,8 +29,10 @@ export async function POST(req) {
     }
 
     // Execute the tool using the central tool executor
-    // Pass the API key from the client
-    const result = await executeTool(tool, parameters, apiKey);
+    // Pass the API key from the client, and the search backend it selected.
+    const result = await executeTool(tool, parameters, apiKey, {
+      searchProvider,
+    });
     const resultText =
       result?.answer ||
       result?.content ||
@@ -41,6 +48,7 @@ export async function POST(req) {
         query: result.query,
         numResults: result.numResults,
         expression: result.expression,
+        provider: result.provider,
         success: result.success,
       },
     });

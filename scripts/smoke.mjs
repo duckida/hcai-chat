@@ -493,6 +493,56 @@ async function main() {
       `class="${await htmlClass()}"`,
     );
 
+    // ---- 5b. Integrations tab: reachable, and the preference persists ----
+    await openSettings();
+    await gotoSection("Integrations");
+    // The E2B key moved out of Keys, and the search backend control decides
+    // which Exa endpoint every web_search call hits — a zero-sized or
+    // off-screen tab would silently leave it unreachable.
+    const integrations = await evalJs(`(() => {
+      const d = ${SETTINGS_DIALOG};
+      if (!d) return null;
+      const radios = [...d.querySelectorAll('[role="radiogroup"] [type="radio"]')];
+      const mcp = radios.find(r => r.value === 'mcp');
+      const hc = radios.find(r => r.value === 'hackclub');
+      const e2b = d.querySelector('#e2bApiKey');
+      if (!mcp || !hc || !e2b) return null;
+      const r = hc.getBoundingClientRect();
+      const inside = r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 &&
+        r.right <= window.innerWidth && r.bottom <= window.innerHeight;
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return {
+        e2b: Boolean(e2b),
+        mcpChecked: mcp.checked,
+        // The label wraps the input, so the hit must land on that label.
+        hit: hit ? hit.closest('label') === hc.closest('label') : false,
+        inside,
+      };
+    })()`);
+    check(
+      "Integrations tab shows the E2B key and a reachable search selector",
+      Boolean(integrations?.e2b && integrations?.inside && integrations?.hit),
+      JSON.stringify(integrations),
+    );
+    check(
+      "search provider defaults to Exa MCP",
+      integrations?.mcpChecked === true,
+      JSON.stringify(integrations),
+    );
+
+    await click(
+      `[...(${SETTINGS_DIALOG}).querySelectorAll('label')].find(l => (l.textContent||'').trim() === 'Exa Hack Club')`,
+      "Exa Hack Club radio",
+    );
+    await sleep(300);
+    const stored = await evalJs(`localStorage.getItem("search_provider")`);
+    check(
+      "choosing Exa Hack Club persists search_provider",
+      stored === '"hackclub"' || stored === "hackclub",
+      `stored=${JSON.stringify(stored)}`,
+    );
+    await closeDialog();
+
     // ---- 5. Settings reachable on a narrow viewport ---------------------
     await setViewport(360, 640, true);
     await sleep(500);
