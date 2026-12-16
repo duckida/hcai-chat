@@ -1,7 +1,10 @@
 "use client";
 
 import { Streamdown } from "streamdown";
-import { useStreamdownPlugins } from "@/lib/streamdown";
+import {
+  streamdownRehypePlugins,
+  useStreamdownPlugins,
+} from "@/lib/streamdown";
 import CustomLink from "../CustomLink";
 
 const streamdownComponents = { a: CustomLink };
@@ -42,6 +45,7 @@ export default function Markdown({
     <Streamdown
       mode={mode}
       plugins={plugins}
+      rehypePlugins={streamdownRehypePlugins}
       components={streamdownComponents}
       {...(streaming
         ? { caret, isAnimating: true, animated: STREAMDOWN_ANIMATED }

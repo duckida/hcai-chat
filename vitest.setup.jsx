@@ -66,6 +66,10 @@ vi.mock("framer-motion", async () => {
 // Mock streamdown to a simple passthrough component
 vi.mock("streamdown", () => ({
   Streamdown: ({ children }) => children,
+  defaultRehypePlugins: {
+    sanitize: ["rehype-sanitize", {}],
+    harden: ["rehype-harden", {}],
+  },
 }));
 
 // Mock next-themes
