@@ -548,7 +548,7 @@ async function main() {
     await sleep(500);
     await navigate(3500);
     await openSettings();
-    await gotoSection("Sandbox");
+    await gotoSection("Models");
     const scrollReport = await evalJs(`(() => {
       const dialog = ${SETTINGS_DIALOG};
       if (!dialog) return { found: false, reason: 'no dialog' };

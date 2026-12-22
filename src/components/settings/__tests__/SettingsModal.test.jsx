@@ -429,15 +429,27 @@ describe("SettingsModal switches", () => {
     expect(onShowThinkingChange).toHaveBeenCalledWith(true);
   });
 
-  it("omits sandbox transcript visibility switches", async () => {
+  it("removes the sandbox tab from settings", async () => {
     renderModal();
-    await goToSection(userEvent.setup(), "Sandbox");
+    const nav = screen.getByRole("navigation", { name: /settings sections/i });
+    expect(
+      within(nav).queryByRole("tab", { name: /^sandbox/i }),
+    ).not.toBeInTheDocument();
+  });
 
-    expect(
-      screen.queryByRole("switch", { name: /^show sandbox input$/i }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("switch", { name: /^show sandbox output$/i }),
-    ).not.toBeInTheDocument();
+  it("allows typing a max tokens value below the minimum before committing", async () => {
+    const user = userEvent.setup();
+    const onMaxTokensChange = vi.fn();
+    renderModal({ maxTokens: 32000, onMaxTokensChange });
+    await goToSection(user, "Models");
+    const input = await screen.findByLabelText(/^Max Output Tokens$/i);
+    await user.clear(input);
+    expect(input).toHaveValue(null);
+    await user.type(input, "512");
+    expect(onMaxTokensChange).toHaveBeenLastCalledWith(512);
+    await user.clear(input);
+    await user.type(input, "64");
+    await user.tab();
+    expect(onMaxTokensChange).toHaveBeenLastCalledWith(128);
   });
 });

@@ -1,4 +1,4 @@
-import { Brain, Cloud, Key, Palette, Plug } from "lucide-react";
+import { Brain, Key, Palette, Plug } from "lucide-react";
 
 export const SECTIONS = [
   {
@@ -12,12 +12,6 @@ export const SECTIONS = [
     label: "Integrations",
     description: "E2B & web search",
     icon: Plug,
-  },
-  {
-    id: "sandbox",
-    label: "Sandbox",
-    description: "Cloud Sandbox & E2B",
-    icon: Cloud,
   },
   {
     id: "models",

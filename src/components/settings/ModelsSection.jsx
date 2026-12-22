@@ -1,5 +1,5 @@
 import { Check, Pencil, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import ModelPicker from "@/components/chat/ModelPicker";
 import { Button } from "@/components/primitives/button";
 import { Input } from "@/components/primitives/input";
@@ -26,6 +26,34 @@ export default function ModelsSection({
     openRouterProviders[selectedModel] || "",
   );
   const [editingModel, setEditingModel] = useState(null);
+
+  const boundedMaxTokens = Math.min(
+    MAX_MAX_TOKENS,
+    Math.round(Math.max(MIN_MAX_TOKENS, Number(maxTokens) || MIN_MAX_TOKENS)),
+  );
+  // The number field keeps its own draft string so clearing it or typing a
+  // partial value (below the minimum) does not snap back mid-keystroke.
+  const [maxTokensDraft, setMaxTokensDraft] = useState(
+    String(boundedMaxTokens),
+  );
+
+  useEffect(() => {
+    setMaxTokensDraft(String(boundedMaxTokens));
+  }, [boundedMaxTokens]);
+
+  const commitMaxTokens = (raw) => {
+    const trimmed = raw.trim();
+    const value = Number(trimmed);
+    if (trimmed === "" || !Number.isFinite(value) || value <= 0) {
+      setMaxTokensDraft(String(boundedMaxTokens));
+      return;
+    }
+    const clamped = Math.round(
+      Math.min(MAX_MAX_TOKENS, Math.max(MIN_MAX_TOKENS, value)),
+    );
+    setMaxTokensDraft(String(clamped));
+    if (clamped !== maxTokens) onMaxTokensChange?.(clamped);
+  };
 
   const chooseProviderModel = (modelId) => {
     setProviderModel(modelId);
@@ -62,10 +90,6 @@ export default function ModelsSection({
   const configuredProviders = Object.entries(openRouterProviders).filter(
     ([modelId, provider]) =>
       modelId && typeof provider === "string" && provider,
-  );
-  const boundedMaxTokens = Math.min(
-    MAX_MAX_TOKENS,
-    Math.round(Math.max(MIN_MAX_TOKENS, Number(maxTokens) || MIN_MAX_TOKENS)),
   );
 
   return (
@@ -241,24 +265,38 @@ export default function ModelsSection({
             step="1"
             value={boundedMaxTokens}
             aria-label="Max Output Tokens slider"
-            onChange={(event) => onMaxTokensChange(Number(event.target.value))}
+            onChange={(event) => {
+              const value = Number(event.target.value);
+              setMaxTokensDraft(String(value));
+              onMaxTokensChange(value);
+            }}
             className="h-2 min-w-0 flex-1 cursor-pointer appearance-none rounded-lg bg-muted accent-foreground"
           />
           <Input
             id="max-output-tokens-number"
             type="number"
+            inputMode="numeric"
             min={MIN_MAX_TOKENS}
             max={MAX_MAX_TOKENS}
             step="1"
-            value={boundedMaxTokens}
+            value={maxTokensDraft}
             onChange={(event) => {
-              const value = Number(event.target.value);
-              if (Number.isFinite(value) && value > 0) {
-                onMaxTokensChange(
-                  Math.round(
-                    Math.min(MAX_MAX_TOKENS, Math.max(MIN_MAX_TOKENS, value)),
-                  ),
-                );
+              const next = event.target.value.replace(/[^\d]/g, "");
+              setMaxTokensDraft(next);
+              const value = Number(next);
+              if (
+                next !== "" &&
+                Number.isFinite(value) &&
+                value >= MIN_MAX_TOKENS &&
+                value <= MAX_MAX_TOKENS
+              ) {
+                onMaxTokensChange(Math.round(value));
+              }
+            }}
+            onBlur={() => commitMaxTokens(maxTokensDraft)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                commitMaxTokens(maxTokensDraft);
               }
             }}
             className="h-10 w-32 shrink-0 rounded-xl border-border bg-muted px-3 text-right text-sm font-bold tabular-nums"
